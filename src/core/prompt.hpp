@@ -80,6 +80,16 @@ void set_web_search_context(std::vector<ChatMessage>& messages, WebSearchState s
 
 [[nodiscard]] Result<std::vector<ChatMessage>> build_prompt(const PromptRequest& request);
 
+inline constexpr char kDeepSeekChatUrl[] = "https://chat.deepseek.com/";
+
+struct DeepSeekWebPrompt {
+  std::string url;
+  std::string text;
+};
+
+[[nodiscard]] Result<DeepSeekWebPrompt> build_deepseek_web_prompt(PromptRequest request,
+                                                                  bool has_files, bool direct_link);
+
 [[nodiscard]] std::string to_string(ChatRole role);
 void to_json(nlohmann::json& j, const ChatMessage& m);
 void from_json(const nlohmann::json& j, ChatMessage& m);

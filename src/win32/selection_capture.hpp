@@ -81,6 +81,6 @@ capture_via_clipboard_copy(const CaptureTarget& target, std::chrono::millisecond
 [[nodiscard]] std::optional<std::string> read_clipboard_text();
 
 // Writes UTF-8 text as CF_UNICODETEXT to the Windows clipboard.
-[[nodiscard]] core::Result<void> write_clipboard_text(std::string_view utf8);
+[[nodiscard]] core::Result<void> write_clipboard_text(std::string_view utf8, HWND owner = nullptr);
 
 } // namespace templlm::win32

@@ -16,6 +16,45 @@ bool is_digit(char c) {
 
 } // namespace
 
+TEST_CASE("DeepSeek Web keeps private text out of the default URL and omits window metadata") {
+  PromptRequest req;
+  req.intent = IntentCustom{"  Vì sao 2 + 2 = 4?  "};
+  req.context = PromptContext{"private app", "private title"};
+  const auto plain = build_deepseek_web_prompt(req, false, false);
+  REQUIRE(plain);
+  CHECK(plain.value().url == "https://chat.deepseek.com/");
+  CHECK(plain.value().text == "Vì sao 2 + 2 = 4?");
+
+  req.selected_text = "selected words";
+  req.intent = IntentQuickAction{QuickAction::Summarize};
+  const auto summary = build_deepseek_web_prompt(req, false, false);
+  REQUIRE(summary);
+  CHECK(summary.value().url == plain.value().url);
+  CHECK(summary.value().text.find("private") == std::string::npos);
+  CHECK(summary.value().text.find("selected words") != std::string::npos);
+  CHECK(summary.value().text.find("Summarize") != std::string::npos);
+  CHECK(build_deepseek_web_prompt(req, false, true).is_err());
+  CHECK(build_deepseek_web_prompt(req, true, false).is_err());
+  req.has_image = true;
+  CHECK(build_deepseek_web_prompt(req, false, false).is_err());
+}
+
+TEST_CASE("DeepSeek Web direct links are opt-in, escaped and bounded") {
+  PromptRequest req;
+  req.intent = IntentCustom{"x&search=1 #? đ"};
+  const auto link = build_deepseek_web_prompt(req, false, true);
+  REQUIRE(link);
+  CHECK(link.value().url.starts_with(
+      "https://chat.deepseek.com/?q=x%26search%3D1%20%23%3F%20%C4%91&"));
+  CHECK(link.value().url.find("&thinking=1") != std::string::npos);
+  CHECK(link.value().url.find("&autosend=1") != std::string::npos);
+  req.intent = IntentCustom{std::string(900, '&')};
+  CHECK(build_deepseek_web_prompt(req, false, true).is_err());
+  CHECK(build_deepseek_web_prompt(req, false, false).is_ok());
+  req.intent = IntentCustom{"  "};
+  CHECK(build_deepseek_web_prompt(req, false, false).is_err());
+}
+
 TEST_CASE("build_prompt supports QuickActions, Custom, and Research intents") {
   SUBCASE("Explain text vs image") {
     PromptRequest text_req;

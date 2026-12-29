@@ -51,6 +51,23 @@ The global shortcuts below can be customized or cleared (disabled) in Settings (
 | Capture screen / Chụp toàn màn hình | `Ctrl+Shift+I` |
 | Capture region / Chụp vùng chọn | `Ctrl+Shift+G` |
 
+## DeepSeek Web / Dùng tài khoản web DeepSeek
+
+Chọn **Settings → General → Backend → DeepSeek Web (browser account) → Save**.
+Nhấn `Ctrl+Shift+Space`, nhập câu hỏi và nhấn **Enter**. TempLLM sao chép câu hỏi
+vào clipboard và mở [DeepSeek Chat](https://chat.deepseek.com/) trong trình duyệt mặc định.
+Dán bằng **Ctrl+V**, chọn **Expert** nếu có, rồi gửi. Hỏi tiếp và đính kèm tệp
+hoặc ảnh ngay trong cuộc trò chuyện trên web. Các phím tắt giải thích, tóm tắt
+và viết lại cũng sao chép yêu cầu kèm đoạn văn bản đã chọn.
+
+For short typed questions, **+ → Send via URL** tries DeepSeek's landing-page link
+with thinking enabled. This option puts the question in the URL, which may be saved
+in browser history and server logs. Use **Enter** for clipboard-only transfer instead.
+Both actions replace the clipboard. If sign-in or a website change interrupts the link,
+paste the copied question and send it once. Check the chat first to avoid sending twice.
+Model availability, search, replies and follow-ups are managed by the website.
+TempLLM does not need an API key, export browser cookies or import web responses.
+
 ---
 
 ## Requirements / Yêu cầu
