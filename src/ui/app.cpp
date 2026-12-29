@@ -27,7 +27,6 @@ TempLlmApp::TempLlmApp() = default;
 TempLlmApp::~TempLlmApp() {
   hotkeys_.unregister_all();
   tray_.destroy();
-  voice_bar_.reset();
   popup_.reset();
   if (host_hwnd_) {
     DestroyWindow(host_hwnd_);
@@ -81,9 +80,6 @@ LRESULT TempLlmApp::handle_host_message(UINT msg, WPARAM wp, LPARAM lp) {
     case kTrayOpenPopup:
       open_popup_capture(std::nullopt);
       return 0;
-    case kTrayVoiceChat:
-      open_voice_chat_flow();
-      return 0;
     case kTrayCaptureScreen:
       capture_screen_flow();
       return 0;
@@ -119,9 +115,6 @@ void TempLlmApp::handle_hotkey(int hotkey_id) {
   case win32::kHotkeyOpenPopup:
     open_popup_capture(std::nullopt);
     break;
-  case win32::kHotkeyVoiceChat:
-    open_voice_chat_flow();
-    break;
   case win32::kHotkeySummarize:
     open_popup_capture(core::QuickAction::Summarize);
     break;
@@ -153,12 +146,6 @@ void TempLlmApp::open_popup_capture(std::optional<core::QuickAction> auto_action
   }
   if (popup_) {
     popup_->open_with_selection(sel, auto_action);
-  }
-}
-
-void TempLlmApp::open_voice_chat_flow() {
-  if (voice_bar_) {
-    voice_bar_->open_or_barge_in();
   }
 }
 
@@ -230,9 +217,6 @@ void TempLlmApp::open_settings() {
   show_settings_dialog_modal(owner, *store_, theme, [this](const core::SettingsSnapshot& updated) {
     settings_ = updated;
     popup_->apply_settings(updated);
-    if (voice_bar_) {
-      voice_bar_->apply_settings(updated);
-    }
     reload_hotkeys();
   });
 }
@@ -312,11 +296,6 @@ int TempLlmApp::run(HINSTANCE instance, bool start_hidden) {
     return 1;
   }
 
-  voice_bar_ = std::make_unique<VoiceBar>();
-  if (!voice_bar_->create(app_icon_, settings_)) {
-    return 1;
-  }
-
   tray_.create(host_hwnd_, app_icon_);
   reload_hotkeys();
 
@@ -332,8 +311,8 @@ int TempLlmApp::run(HINSTANCE instance, bool start_hidden) {
     DispatchMessageW(&msg);
   }
 
-  // Cleaning up waits for network, audio and model threads. If one of them hangs, end the process
-  // anyway: an invisible leftover would keep the microphone, the hotkeys and the instance lock.
+  // Cleaning up waits for network and model threads. If one of them hangs, end the process
+  // anyway: an invisible leftover would keep the hotkeys and the instance lock.
   std::thread([] {
     Sleep(kQuitDeadlineMs);
     TerminateProcess(GetCurrentProcess(), 0);

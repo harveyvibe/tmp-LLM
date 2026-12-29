@@ -82,8 +82,7 @@ jobs:
             "prompts/actions/summarize.md",
             "prompts/capabilities/search-disabled.md",
             "prompts/capabilities/search-enabled.md",
-            "prompts/capabilities/search-unavailable.md",
-            "prompts/voice.md"
+            "prompts/capabilities/search-unavailable.md"
           )
           $missing = @()
           foreach ($f in $expected) {
@@ -95,8 +94,8 @@ jobs:
             throw "Missing prompt file(s): $($missing -join ', ')"
           }
           $actualCount = @(Get-ChildItem -Path prompts -Recurse -File -Filter *.md).Count
-          if ($actualCount -ne 18) {
-            throw "Expected 18 prompt markdown files under prompts/, found $actualCount."
+          if ($actualCount -ne 17) {
+            throw "Expected 17 prompt markdown files under prompts/, found $actualCount."
           }
 
           $changelog = Get-Content -Raw "CHANGELOG.md"

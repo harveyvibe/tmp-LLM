@@ -121,7 +121,7 @@ jobs:
         run: |
           $ErrorActionPreference = "Stop"
           $version = "${{ steps.meta.outputs.version }}"
-          makensis /NOCD "/DAPP_VERSION=$version" "/DEXE_PATH=build/windows-msvc-release/TempLLM.exe" "/DOUT_FILE=dist/TempLLM-v$version-win64-setup.exe" packaging/installer.nsi
+          makensis /NOCD "/DAPP_VERSION=$version" "/DEXE_PATH=$PWD\build\windows-msvc-release\TempLLM.exe" "/DOUT_FILE=$PWD\dist\TempLLM-v$version-win64-setup.exe" "$PWD\packaging\installer.nsi"
           if ($LASTEXITCODE -ne 0) {
             throw "makensis failed with exit code $LASTEXITCODE."
           }

@@ -12,7 +12,7 @@ flowchart TD
   ui["templlm_ui (src/ui/ + src/main.cpp)"]
   win32["templlm_win32 (Static Library)"]
   core["templlm_core (Static Library)"]
-  prompts["embedded_prompts.hpp (18 prompts/*.md)"]
+  prompts["embedded_prompts.hpp (17 prompts/*.md)"]
 
   ollama["Ollama Server (HTTP/NDJSON)"]
   you["You.com (MCP / REST Search)"]
@@ -69,9 +69,7 @@ Native Windows adapters implementing `templlm_core` abstractions and OS integrat
 | --- | --- |
 | `win_utils.*` | Wide/UTF-8 conversion, config directory resolution (`app_config_dir()`), env lookup |
 | `winhttp_client.*` | Concrete `core::HttpClient` over WinHTTP with handle-closing cancellation, streaming chunks, proxy/redirect control, and Winsock2 DNS resolution |
-| `voice_turn.*` | One voice turn: STT, streamed reply, and sentence-by-sentence TTS in parallel; `PlaybackGate` keeps a speculative answer silent until the user has finished |
-| `screen_share.*` | Latest screen frame for voice chat, held in memory only while sharing is on |
-| `credentials.*` | Windows Credential Manager storage for `TempLLM/You.com`, `TempLLM/OpenAiApiKey`, and `TempLLM/VoiceApiKey` with `SecureZeroMemory` wipe |
+| `credentials.*` | Windows Credential Manager storage for `TempLLM/You.com` and `TempLLM/OpenAiApiKey` with `SecureZeroMemory` wipe |
 | `settings_store.*` | Thread-safe `settings.json` loader and atomic writer (`tmp` file + flush + `MoveFileExW`) |
 | `autostart.*` | Optional sign-in startup registration |
 | `single_instance.*` | Single running instance guard |
@@ -115,7 +113,7 @@ Native Windows adapters implementing `templlm_core` abstractions and OS integrat
 
 ### Credential Handling (`credentials.*`, `settings_store.*`, `settings.*`)
 - The optional You.com API key is validated to contain only printable ASCII characters with no whitespace or control characters (max `4096` bytes).
-- Keys are stored solely in Windows Credential Manager under generic targets `TempLLM/You.com`, `TempLLM/OpenAiApiKey`, and `TempLLM/VoiceApiKey` (`CRED_PERSIST_LOCAL_MACHINE`).
+- Keys are stored solely in Windows Credential Manager under generic targets `TempLLM/You.com` and `TempLLM/OpenAiApiKey` (`CRED_PERSIST_LOCAL_MACHINE`).
 - Keys are never written to `settings.json` or logs; any legacy `apiKey` JSON fields are ignored during deserialization.
 - Temporary plaintext key buffers are cleared with `SecureZeroMemory` immediately after `CredWriteW`.
 - `settings.json` writes go to a `.tmp` file, flush, and replace the destination atomically via `MoveFileExW(..., MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)`.

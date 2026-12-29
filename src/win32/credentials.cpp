@@ -11,7 +11,6 @@ namespace templlm::win32 {
 namespace {
 
 constexpr const wchar_t* kTargetName = L"TempLLM/You.com";
-constexpr const wchar_t* kVoiceTargetName = L"TempLLM/VoiceApiKey";
 constexpr const wchar_t* kOpenAiTargetName = L"TempLLM/OpenAiApiKey";
 
 core::Result<std::optional<std::string>> read_cred_key(const wchar_t* target_name,
@@ -80,14 +79,6 @@ core::Result<std::optional<std::string>> read_search_api_key() {
 
 core::Result<void> write_search_api_key(const std::optional<std::string>& raw_key) {
   return write_cred_key(kTargetName, "You.com API key", raw_key);
-}
-
-core::Result<std::optional<std::string>> read_voice_api_key() {
-  return read_cred_key(kVoiceTargetName, "Voice API key");
-}
-
-core::Result<void> write_voice_api_key(const std::optional<std::string>& raw_key) {
-  return write_cred_key(kVoiceTargetName, "Voice API key", raw_key);
 }
 
 core::Result<std::optional<std::string>> read_openai_api_key() {

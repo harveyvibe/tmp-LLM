@@ -51,7 +51,6 @@ void TrayIcon::show_context_menu(bool autostart_enabled) const {
     return;
 
   AppendMenuW(menu, MF_STRING, kTrayOpenPopup, L"Open Popup\tCtrl+Shift+Space");
-  AppendMenuW(menu, MF_STRING, kTrayVoiceChat, L"Voice Chat\tCtrl+Alt+V");
   AppendMenuW(menu, MF_STRING, kTrayCaptureScreen, L"Capture Screen\tCtrl+Shift+I");
   AppendMenuW(menu, MF_STRING, kTrayCaptureRegion, L"Capture Region\tCtrl+Shift+G");
   AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);

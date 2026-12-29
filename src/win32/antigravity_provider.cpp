@@ -1,7 +1,5 @@
 #include "win32/antigravity_provider.hpp"
 
-#include "core/skills.hpp"
-
 #include <algorithm>
 #include <fstream>
 
@@ -37,32 +35,6 @@ fs::path token_file(const fs::path& gemini_dir) {
   return gemini_dir / L"antigravity-acp" / L"antigravity-oauth-token";
 }
 
-// Mirrors ONLY SKILL.md files from skills_dir into workspace/.agents/skills/ so the voice agent
-// can read skills on demand without seeing any other user files.
-bool sync_workspace_skills(const fs::path& workspace, const fs::path& skills_dir) {
-  std::error_code ec;
-  const fs::path target_root = workspace / L".agents" / L"skills";
-  fs::remove_all(target_root, ec);
-  if (skills_dir.empty())
-    return false;
-
-  const auto discovered = core::skills::discover_skills(skills_dir);
-  if (discovered.empty())
-    return false;
-
-  bool copied_any = false;
-  for (const auto& s : discovered) {
-    const fs::path dest_dir = target_root / utf8_to_wide(s.dir_name);
-    fs::create_directories(dest_dir, ec);
-    if (ec)
-      continue;
-    fs::copy_file(s.skill_file, dest_dir / L"SKILL.md", fs::copy_options::overwrite_existing, ec);
-    if (!ec)
-      copied_any = true;
-  }
-  return copied_any;
-}
-
 std::size_t non_system_message_count(const std::vector<core::ChatMessage>& messages) {
   std::size_t count = 0;
   for (const auto& m : messages) {
@@ -73,10 +45,6 @@ std::size_t non_system_message_count(const std::vector<core::ChatMessage>& messa
 }
 
 } // namespace
-
-fs::path default_skills_dir() {
-  return app_config_dir() / L"skills";
-}
 
 AntigravityOptions discover_antigravity(const std::string& account_dir, bool web_search) {
   AntigravityOptions out;
@@ -110,17 +78,6 @@ AntigravityOptions discover_antigravity(const std::string& account_dir, bool web
   for (auto& entry : found)
     out.accounts.push_back({std::move(entry.second)});
   out.accounts.push_back({});
-  return out;
-}
-
-AntigravityOptions discover_antigravity_voice(const std::string& account_dir, bool web_search,
-                                              const fs::path& skills_dir,
-                                              std::string voice_persona) {
-  AntigravityOptions out = discover_antigravity(account_dir, web_search);
-  out.workspace = app_config_dir() / L"agy-voice-workspace";
-  out.voice_mode = true;
-  out.skills_dir = skills_dir.empty() ? default_skills_dir() : skills_dir;
-  out.voice_persona = std::move(voice_persona);
   return out;
 }
 
@@ -167,18 +124,10 @@ AntigravityProvider::Status AntigravityProvider::start_process() {
   std::error_code ec;
   const fs::path agent_dir = options_.workspace / L".agents" / L"agents";
   fs::create_directories(agent_dir, ec);
-  has_skills_ =
-      options_.voice_mode && sync_workspace_skills(options_.workspace, options_.skills_dir);
-  const std::string_view agent_name = options_.voice_mode ? acp::kVoiceAgentName : acp::kAgentName;
   {
-    const fs::path agent_file = agent_dir / (utf8_to_wide(agent_name) + L".md");
+    const fs::path agent_file = agent_dir / (utf8_to_wide(acp::kAgentName) + L".md");
     std::ofstream agent(agent_file, std::ios::binary | std::ios::trunc);
-    if (options_.voice_mode) {
-      agent << acp::voice_agent_definition(options_.web_search, has_skills_,
-                                           options_.voice_persona);
-    } else {
-      agent << acp::agent_definition(options_.web_search);
-    }
+    agent << acp::agent_definition(options_.web_search);
     if (!agent)
       return Status::err(failed("Could not write the Antigravity agent definition."));
   }
@@ -197,7 +146,8 @@ AntigravityProvider::Status AntigravityProvider::start_process() {
   HANDLE nul =
       CreateFileW(L"NUL", GENERIC_WRITE, FILE_SHARE_WRITE, &inherit, OPEN_EXISTING, 0, nullptr);
 
-  std::wstring command = quoted(options_.executable) + L" acp --agent " + utf8_to_wide(agent_name) +
+  std::wstring command = quoted(options_.executable) + L" acp --agent " +
+                         utf8_to_wide(acp::kAgentName) +
                          L" --include-default-customizations=false --log-file " +
                          quoted(options_.workspace / L"acp.log");
   const fs::path& dir = options_.accounts[account_].gemini_dir;
@@ -394,14 +344,12 @@ core::Result<std::string, ProviderError> AntigravityProvider::run_turn(
   auto on_update = [&](const acp::Message& m) -> Status {
     if (m.session_id != session_id)
       return Status::ok();
-    if (m.kind == acp::MessageKind::ToolCall && !options_.voice_mode &&
-        m.text == "generate_image") {
+    if (m.kind == acp::MessageKind::ToolCall && m.text == "generate_image") {
       if (on_event)
         on_event({core::GenerationEventKind::GeneratingImage, {}});
       return Status::ok();
     }
-    if (m.kind == acp::MessageKind::ToolCall &&
-        !acp::tool_allowed(m.text, options_.web_search, has_skills_)) {
+    if (m.kind == acp::MessageKind::ToolCall && !acp::tool_allowed(m.text, options_.web_search)) {
       blocked = true;
       return Status::err(
           failed("Stopped: the model tried to use a blocked tool (" + m.text + ")."));

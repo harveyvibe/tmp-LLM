@@ -170,8 +170,7 @@ try {
       "prompts\actions\summarize.md",
       "prompts\capabilities\search-disabled.md",
       "prompts\capabilities\search-enabled.md",
-      "prompts\capabilities\search-unavailable.md",
-      "prompts\voice.md"
+      "prompts\capabilities\search-unavailable.md"
     )
 
     $missing = @()
@@ -185,10 +184,10 @@ try {
     }
 
     $actualCount = @(Get-ChildItem -Path "prompts" -Recurse -File -Filter "*.md").Count
-    if ($actualCount -ne 18) {
-      throw "Expected 18 prompt markdown files under prompts/, found $actualCount."
+    if ($actualCount -ne 17) {
+      throw "Expected 17 prompt markdown files under prompts/, found $actualCount."
     }
-    Write-Host "Verified all 18 prompt files."
+    Write-Host "Verified all 17 prompt files."
 
     if (-not (Test-Path "CHANGELOG.md")) {
       throw "CHANGELOG.md not found."

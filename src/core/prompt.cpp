@@ -212,33 +212,6 @@ Result<std::vector<ChatMessage>> build_prompt(const PromptRequest& request) {
   return Result<std::vector<ChatMessage>>::ok({std::move(system_msg), std::move(user_msg)});
 }
 
-Result<std::vector<ChatMessage>> build_voice_prompt(std::string_view user_text,
-                                                    std::string_view custom_system_prompt,
-                                                    std::string_view skills_catalog) {
-  const std::string_view trimmed_user = utf8::trim_ascii(user_text);
-  if (trimmed_user.empty()) {
-    return Result<std::vector<ChatMessage>>::err("Say something to start a voice conversation.");
-  }
-
-  const std::string_view trimmed_custom = utf8::trim_ascii(custom_system_prompt);
-  ChatMessage system_msg;
-  system_msg.role = ChatRole::System;
-  system_msg.content = trimmed_custom.empty() ? templates::text(templates::TemplateId::Voice)
-                                              : std::string(trimmed_custom);
-
-  const std::string_view trimmed_skills = utf8::trim_ascii(skills_catalog);
-  if (!trimmed_skills.empty()) {
-    system_msg.content.append("\n\n");
-    system_msg.content.append(trimmed_skills);
-  }
-
-  ChatMessage user_msg;
-  user_msg.role = ChatRole::User;
-  user_msg.content = std::string(trimmed_user);
-
-  return Result<std::vector<ChatMessage>>::ok({std::move(system_msg), std::move(user_msg)});
-}
-
 std::string to_string(ChatRole role) {
   switch (role) {
   case ChatRole::System:

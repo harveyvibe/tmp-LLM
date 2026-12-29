@@ -11,9 +11,6 @@
 #include "win32/winhttp_client.hpp"
 
 #include <commctrl.h>
-#include <cstdio>
-#include <filesystem>
-#include <shellapi.h>
 #include <string>
 #include <vector>
 
@@ -55,7 +52,6 @@ enum ControlId : int {
 
   // Shortcuts
   kScOpen = 401,
-  kScVoice = 408,
   kScSummarize = 402,
   kScExplain = 403,
   kScRefine = 404,
@@ -81,28 +77,6 @@ enum ControlId : int {
   kApSettingsHeight = 515,
   kApMotion = 516,
   kApOpacity = 517,
-
-  // Voice & Skills
-  kVcAutoSidecar = 601,
-  kVcBargeIn = 602,
-  kVcLiveMode = 640,
-  kVcLiveModel = 641,
-  kVcWebSearch = 603,
-  kVcSttUrl = 604,
-  kVcSttModel = 605,
-  kVcTtsUrl = 606,
-  kVcTtsRouting = 607,
-  kVcVoiceVi = 608,
-  kVcVoiceEn = 609,
-  kVcTtsSpeed = 610,
-  kVcTtsModel = 611,
-  kVcVoiceCustom = 612,
-  kVcApiKey = 613,
-  kVcSaveApiKey = 614,
-  kVcRemoveApiKey = 615,
-  kVcSkillsDir = 616,
-  kVcOpenSkills = 617,
-  kVcSystemPrompt = 618,
 };
 
 struct SettingsState {
@@ -117,7 +91,7 @@ struct SettingsState {
 
   HWND tab = nullptr;
   HWND status_label = nullptr;
-  std::vector<HWND> pages[5];
+  std::vector<HWND> pages[4];
 
   HWND base_url_label = nullptr;
   HWND base_url = nullptr;
@@ -142,7 +116,6 @@ struct SettingsState {
   HWND ocr_num_ctx = nullptr;
 
   HWND sc_open = nullptr;
-  HWND sc_voice = nullptr;
   HWND sc_sum = nullptr;
   HWND sc_exp = nullptr;
   HWND sc_ref = nullptr;
@@ -166,24 +139,6 @@ struct SettingsState {
   HWND ap_setth = nullptr;
   HWND ap_motion = nullptr;
   HWND ap_opacity = nullptr;
-
-  HWND vc_auto_sidecar = nullptr;
-  HWND vc_barge_in = nullptr;
-  HWND vc_live_mode = nullptr;
-  HWND vc_live_model = nullptr;
-  HWND vc_web_search = nullptr;
-  HWND vc_stt_url = nullptr;
-  HWND vc_stt_model = nullptr;
-  HWND vc_tts_url = nullptr;
-  HWND vc_tts_routing = nullptr;
-  HWND vc_voice_vi = nullptr;
-  HWND vc_voice_en = nullptr;
-  HWND vc_tts_speed = nullptr;
-  HWND vc_tts_model = nullptr;
-  HWND vc_voice_custom = nullptr;
-  HWND vc_api_key = nullptr;
-  HWND vc_skills_dir = nullptr;
-  HWND vc_system_prompt = nullptr;
 };
 
 std::string get_text(HWND hwnd) {
@@ -215,14 +170,14 @@ HWND add_ctrl(HWND parent, int page, SettingsState& st, const wchar_t* cls, cons
   if (st.theme && st.theme->ui_font) {
     SendMessageW(ctrl, WM_SETFONT, reinterpret_cast<WPARAM>(st.theme->ui_font), TRUE);
   }
-  if (page >= 0 && page < 5) {
+  if (page >= 0 && page < 4) {
     st.pages[page].push_back(ctrl);
   }
   return ctrl;
 }
 
 void show_page(SettingsState& st, int active) {
-  for (int p = 0; p < 5; ++p) {
+  for (int p = 0; p < 4; ++p) {
     const int cmd = (p == active) ? SW_SHOW : SW_HIDE;
     for (HWND h : st.pages[p]) {
       ShowWindow(h, cmd);
@@ -392,7 +347,6 @@ void save_settings(HWND hwnd, SettingsState& st) {
   }
 
   cfg.shortcuts.open_popup = get_text(st.sc_open);
-  cfg.shortcuts.voice_chat = get_text(st.sc_voice);
   cfg.shortcuts.summarize = get_text(st.sc_sum);
   cfg.shortcuts.explain = get_text(st.sc_exp);
   cfg.shortcuts.refine = get_text(st.sc_ref);
@@ -442,33 +396,6 @@ void save_settings(HWND hwnd, SettingsState& st) {
     return;
   }
 
-  cfg.voice.auto_start_sidecar =
-      (SendMessageW(st.vc_auto_sidecar, BM_GETCHECK, 0, 0) == BST_CHECKED);
-  cfg.voice.live_mode = (SendMessageW(st.vc_live_mode, BM_GETCHECK, 0, 0) == BST_CHECKED);
-  cfg.voice.live_model = get_text(st.vc_live_model);
-  cfg.voice.voice_barge_in = (SendMessageW(st.vc_barge_in, BM_GETCHECK, 0, 0) == BST_CHECKED);
-  cfg.voice.voice_web_search = (SendMessageW(st.vc_web_search, BM_GETCHECK, 0, 0) == BST_CHECKED);
-  cfg.voice.stt_base_url = get_text(st.vc_stt_url);
-  cfg.voice.stt_model = get_text(st.vc_stt_model);
-  cfg.voice.tts_base_url = get_text(st.vc_tts_url);
-  const int routing_idx = static_cast<int>(SendMessageW(st.vc_tts_routing, CB_GETCURSEL, 0, 0));
-  cfg.voice.tts_routing = (routing_idx == 1)   ? core::TtsRouting::VieNeu
-                          : (routing_idx == 2) ? core::TtsRouting::Kokoro
-                          : (routing_idx == 3) ? core::TtsRouting::Custom
-                                               : core::TtsRouting::Auto;
-  cfg.voice.tts_voice_vi = get_text(st.vc_voice_vi);
-  cfg.voice.tts_voice_en = get_text(st.vc_voice_en);
-  cfg.voice.tts_model = get_text(st.vc_tts_model);
-  cfg.voice.tts_voice_custom = get_text(st.vc_voice_custom);
-  cfg.voice.skills_dir = get_text(st.vc_skills_dir);
-  cfg.voice.custom_system_prompt = get_text(st.vc_system_prompt);
-  try {
-    cfg.voice.tts_speed = std::stod(get_text(st.vc_tts_speed));
-  } catch (...) {
-    set_text(st.status_label, "TTS speed must be a number between 0.5 and 2.0.");
-    return;
-  }
-
   cfg.has_completed_onboarding = true;
 
   auto snap_res = st.store->update(cfg);
@@ -512,7 +439,6 @@ LRESULT CALLBACK settings_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     insert_tab(1, L"Context");
     insert_tab(2, L"Shortcuts");
     insert_tab(3, L"Appearance");
-    insert_tab(4, L"Voice");
 
     // Page 0: General
     add_ctrl(hwnd, 0, *st, L"STATIC", L"Backend:", 0, 0, 28, 48, 160, 20);
@@ -629,15 +555,13 @@ LRESULT CALLBACK settings_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                       WS_TABSTOP | ES_AUTOHSCROLL, WS_EX_CLIENTEDGE, 218, y, 260, 25, id);
     };
     st->sc_open = add_sc_row(0, L"Open popup & capture:", st->draft.shortcuts.open_popup, kScOpen);
-    st->sc_voice =
-        add_sc_row(1, L"Voice chat (floating bar):", st->draft.shortcuts.voice_chat, kScVoice);
     st->sc_sum =
-        add_sc_row(2, L"Summarize selection:", st->draft.shortcuts.summarize, kScSummarize);
-    st->sc_exp = add_sc_row(3, L"Explain selection:", st->draft.shortcuts.explain, kScExplain);
-    st->sc_ref = add_sc_row(4, L"Refine selection:", st->draft.shortcuts.refine, kScRefine);
-    st->sc_scr = add_sc_row(5, L"Capture screen:", st->draft.shortcuts.capture_screen, kScScreen);
-    st->sc_reg = add_sc_row(6, L"Capture region:", st->draft.shortcuts.capture_region, kScRegion);
-    add_ctrl(hwnd, 2, *st, L"BUTTON", L"Reset Defaults", WS_TABSTOP | BS_PUSHBUTTON, 0, 28, 332,
+        add_sc_row(1, L"Summarize selection:", st->draft.shortcuts.summarize, kScSummarize);
+    st->sc_exp = add_sc_row(2, L"Explain selection:", st->draft.shortcuts.explain, kScExplain);
+    st->sc_ref = add_sc_row(3, L"Refine selection:", st->draft.shortcuts.refine, kScRefine);
+    st->sc_scr = add_sc_row(4, L"Capture screen:", st->draft.shortcuts.capture_screen, kScScreen);
+    st->sc_reg = add_sc_row(5, L"Capture region:", st->draft.shortcuts.capture_region, kScRegion);
+    add_ctrl(hwnd, 2, *st, L"BUTTON", L"Reset Defaults", WS_TABSTOP | BS_PUSHBUTTON, 0, 28, 294,
              130, 26, kScReset);
 
     // Page 3: Appearance
@@ -724,99 +648,6 @@ LRESULT CALLBACK settings_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         add_ctrl(hwnd, 3, *st, L"EDIT", std::to_wstring(st->draft.appearance.opacity).c_str(),
                  WS_TABSTOP | ES_NUMBER, WS_EX_CLIENTEDGE, 434, 288, 72, 24, kApOpacity);
 
-    // Page 4: Voice & Skills
-    st->vc_auto_sidecar =
-        add_ctrl(hwnd, 4, *st, L"BUTTON", L"Auto-start local voice sidecar",
-                 WS_TABSTOP | BS_AUTOCHECKBOX, 0, 28, 46, 230, 22, kVcAutoSidecar);
-    SendMessageW(st->vc_auto_sidecar, BM_SETCHECK,
-                 st->draft.voice.auto_start_sidecar ? BST_CHECKED : BST_UNCHECKED, 0);
-
-    st->vc_barge_in = add_ctrl(hwnd, 4, *st, L"BUTTON", L"Auto voice barge-in (headphones)",
-                               WS_TABSTOP | BS_AUTOCHECKBOX, 0, 266, 46, 250, 22, kVcBargeIn);
-    SendMessageW(st->vc_barge_in, BM_SETCHECK,
-                 st->draft.voice.voice_barge_in ? BST_CHECKED : BST_UNCHECKED, 0);
-
-    st->vc_web_search = add_ctrl(hwnd, 4, *st, L"BUTTON", L"Allow web search (not in Live)",
-                                 WS_TABSTOP | BS_AUTOCHECKBOX, 0, 28, 72, 230, 22, kVcWebSearch);
-    SendMessageW(st->vc_web_search, BM_SETCHECK,
-                 st->draft.voice.voice_web_search ? BST_CHECKED : BST_UNCHECKED, 0);
-
-    st->vc_live_mode = add_ctrl(hwnd, 4, *st, L"BUTTON", L"Live (VI), model:",
-                                WS_TABSTOP | BS_AUTOCHECKBOX, 0, 266, 72, 122, 22, kVcLiveMode);
-    SendMessageW(st->vc_live_mode, BM_SETCHECK,
-                 st->draft.voice.live_mode ? BST_CHECKED : BST_UNCHECKED, 0);
-    st->vc_live_model =
-        add_ctrl(hwnd, 4, *st, L"EDIT", win32::utf8_to_wide(st->draft.voice.live_model).c_str(),
-                 WS_TABSTOP | ES_AUTOHSCROLL, WS_EX_CLIENTEDGE, 392, 71, 118, 24, kVcLiveModel);
-
-    add_ctrl(hwnd, 4, *st, L"STATIC", L"STT URL:", 0, 0, 28, 104, 62, 20);
-    st->vc_stt_url =
-        add_ctrl(hwnd, 4, *st, L"EDIT", win32::utf8_to_wide(st->draft.voice.stt_base_url).c_str(),
-                 WS_TABSTOP | ES_AUTOHSCROLL, WS_EX_CLIENTEDGE, 94, 100, 210, 24, kVcSttUrl);
-    add_ctrl(hwnd, 4, *st, L"STATIC", L"Whisper:", 0, 0, 314, 104, 58, 20);
-    st->vc_stt_model =
-        add_ctrl(hwnd, 4, *st, L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWN | WS_VSCROLL, 0, 376,
-                 100, 134, 140, kVcSttModel);
-    populate_combo(st->vc_stt_model, {L"tiny", L"base", L"small", L"medium", L"large-v3-turbo"}, 2);
-    set_text(st->vc_stt_model, st->draft.voice.stt_model);
-
-    add_ctrl(hwnd, 4, *st, L"STATIC", L"TTS URL:", 0, 0, 28, 136, 62, 20);
-    st->vc_tts_url =
-        add_ctrl(hwnd, 4, *st, L"EDIT", win32::utf8_to_wide(st->draft.voice.tts_base_url).c_str(),
-                 WS_TABSTOP | ES_AUTOHSCROLL, WS_EX_CLIENTEDGE, 94, 132, 210, 24, kVcTtsUrl);
-    add_ctrl(hwnd, 4, *st, L"STATIC", L"Engine:", 0, 0, 314, 136, 58, 20);
-    st->vc_tts_routing = add_ctrl(hwnd, 4, *st, L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWNLIST, 0,
-                                  376, 132, 134, 120, kVcTtsRouting);
-    populate_combo(st->vc_tts_routing,
-                   {L"Auto (VI+EN)", L"VieNeu-TTS", L"Kokoro (EN)", L"Custom API"},
-                   static_cast<int>(st->draft.voice.tts_routing));
-
-    add_ctrl(hwnd, 4, *st, L"STATIC", L"VI Voice:", 0, 0, 28, 168, 62, 20);
-    st->vc_voice_vi =
-        add_ctrl(hwnd, 4, *st, L"EDIT", win32::utf8_to_wide(st->draft.voice.tts_voice_vi).c_str(),
-                 WS_TABSTOP | ES_AUTOHSCROLL, WS_EX_CLIENTEDGE, 94, 164, 114, 24, kVcVoiceVi);
-    add_ctrl(hwnd, 4, *st, L"STATIC", L"EN Voice:", 0, 0, 216, 168, 62, 20);
-    st->vc_voice_en =
-        add_ctrl(hwnd, 4, *st, L"EDIT", win32::utf8_to_wide(st->draft.voice.tts_voice_en).c_str(),
-                 WS_TABSTOP | ES_AUTOHSCROLL, WS_EX_CLIENTEDGE, 282, 164, 110, 24, kVcVoiceEn);
-    add_ctrl(hwnd, 4, *st, L"STATIC", L"Speed:", 0, 0, 400, 168, 46, 20);
-    char speed_buf[16]{};
-    std::snprintf(speed_buf, sizeof(speed_buf), "%.2f", st->draft.voice.tts_speed);
-    st->vc_tts_speed =
-        add_ctrl(hwnd, 4, *st, L"EDIT", win32::utf8_to_wide(speed_buf).c_str(),
-                 WS_TABSTOP | ES_AUTOHSCROLL, WS_EX_CLIENTEDGE, 450, 164, 60, 24, kVcTtsSpeed);
-
-    add_ctrl(hwnd, 4, *st, L"STATIC", L"Custom TTS model / voice:", 0, 0, 28, 200, 160, 20);
-    st->vc_tts_model =
-        add_ctrl(hwnd, 4, *st, L"EDIT", win32::utf8_to_wide(st->draft.voice.tts_model).c_str(),
-                 WS_TABSTOP | ES_AUTOHSCROLL, WS_EX_CLIENTEDGE, 192, 196, 148, 24, kVcTtsModel);
-    st->vc_voice_custom = add_ctrl(
-        hwnd, 4, *st, L"EDIT", win32::utf8_to_wide(st->draft.voice.tts_voice_custom).c_str(),
-        WS_TABSTOP | ES_AUTOHSCROLL, WS_EX_CLIENTEDGE, 348, 196, 162, 24, kVcVoiceCustom);
-
-    add_ctrl(hwnd, 4, *st, L"STATIC", L"Voice API key (optional):", 0, 0, 28, 232, 152, 20);
-    st->vc_api_key = add_ctrl(hwnd, 4, *st, L"EDIT", L"", WS_TABSTOP | ES_PASSWORD | ES_AUTOHSCROLL,
-                              WS_EX_CLIENTEDGE, 184, 228, 160, 24, kVcApiKey);
-    add_ctrl(hwnd, 4, *st, L"BUTTON", L"Save", WS_TABSTOP | BS_PUSHBUTTON, 0, 352, 228, 74, 24,
-             kVcSaveApiKey);
-    add_ctrl(hwnd, 4, *st, L"BUTTON", L"Remove", WS_TABSTOP | BS_PUSHBUTTON, 0, 434, 228, 76, 24,
-             kVcRemoveApiKey);
-
-    add_ctrl(hwnd, 4, *st, L"STATIC", L"Skills folder (blank = default):", 0, 0, 28, 264, 178, 20);
-    st->vc_skills_dir =
-        add_ctrl(hwnd, 4, *st, L"EDIT", win32::utf8_to_wide(st->draft.voice.skills_dir).c_str(),
-                 WS_TABSTOP | ES_AUTOHSCROLL, WS_EX_CLIENTEDGE, 210, 260, 200, 24, kVcSkillsDir);
-    add_ctrl(hwnd, 4, *st, L"BUTTON", L"Open Folder", WS_TABSTOP | BS_PUSHBUTTON, 0, 418, 260, 92,
-             24, kVcOpenSkills);
-
-    add_ctrl(hwnd, 4, *st, L"STATIC",
-             L"Voice system prompt (leave blank for built-in natural human persona):", 0, 0, 28,
-             294, 480, 18);
-    st->vc_system_prompt = add_ctrl(
-        hwnd, 4, *st, L"EDIT", win32::utf8_to_wide(st->draft.voice.custom_system_prompt).c_str(),
-        WS_TABSTOP | ES_MULTILINE | ES_WANTRETURN | ES_AUTOVSCROLL | WS_VSCROLL, WS_EX_CLIENTEDGE,
-        28, 316, 482, 122, kVcSystemPrompt);
-
     // Footer
     st->status_label = add_ctrl(hwnd, -1, *st, L"STATIC", L"", 0, 0, 14, 464, 330, 28, kStatus);
     add_ctrl(hwnd, -1, *st, L"BUTTON", L"Save", WS_TABSTOP | BS_DEFPUSHBUTTON, 0, 354, 462, 84, 28,
@@ -873,38 +704,12 @@ LRESULT CALLBACK settings_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     case kScReset: {
       const core::ShortcutConfig defs;
       set_text(st->sc_open, defs.open_popup);
-      set_text(st->sc_voice, defs.voice_chat);
       set_text(st->sc_sum, defs.summarize);
       set_text(st->sc_exp, defs.explain);
       set_text(st->sc_ref, defs.refine);
       set_text(st->sc_scr, defs.capture_screen);
       set_text(st->sc_reg, defs.capture_region);
       set_text(st->status_label, "Shortcuts reset to defaults. Click Save to apply.");
-      return 0;
-    }
-    case kVcSaveApiKey: {
-      const std::string key = get_text(st->vc_api_key);
-      auto res = win32::write_voice_api_key(key.empty() ? std::nullopt : std::optional(key));
-      set_text(st->vc_api_key, "");
-      set_text(st->status_label,
-               res ? "Voice API key saved in Windows Credential Manager." : res.error());
-      return 0;
-    }
-    case kVcRemoveApiKey: {
-      auto res = win32::write_voice_api_key(std::nullopt);
-      set_text(st->vc_api_key, "");
-      set_text(st->status_label, res ? "Voice API key removed." : res.error());
-      return 0;
-    }
-    case kVcOpenSkills: {
-      const std::string configured = get_text(st->vc_skills_dir);
-      const std::filesystem::path dir =
-          core::utf8::trim_ascii(configured).empty()
-              ? win32::default_skills_dir()
-              : std::filesystem::path(win32::utf8_to_wide(core::utf8::trim_ascii(configured)));
-      std::error_code ec;
-      std::filesystem::create_directories(dir, ec);
-      ShellExecuteW(hwnd, L"open", dir.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
       return 0;
     }
     case kSaveOpenAiApiKey: {

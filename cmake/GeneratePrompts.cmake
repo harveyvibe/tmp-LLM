@@ -27,7 +27,6 @@ set(PROMPT_ENTRIES
   "SUMMARIZE:actions/summarize.md"
   "REFINE:actions/refine.md"
   "RESEARCH:actions/research.md"
-  "VOICE:voice.md"
 )
 
 get_filename_component(OUT_DIR "${PROMPT_OUTPUT_FILE}" DIRECTORY)

@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.13.0
+
+- Moved voice conversations and live screen sharing to [Live Agent](https://github.com/harveyvibe/Live-agent). TempLLM keeps chat, attachments, quick actions, screenshots and OCR.
+
 ## v0.12.4
 
 - Fixed the live model not loading when Ollama was not already running. The app gave Ollama 10 seconds to start, but it can need 12 to 40, and a second try did not wait at all. It now waits until Ollama is ready.

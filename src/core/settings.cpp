@@ -113,10 +113,9 @@ Result<ParsedShortcut> parse_shortcut(std::string_view text) {
   return Result<ParsedShortcut>::ok(ParsedShortcut{modifiers, *vk});
 }
 
-std::array<std::pair<std::string_view, std::string_view>, 7> ShortcutConfig::bindings() const {
+std::array<std::pair<std::string_view, std::string_view>, 6> ShortcutConfig::bindings() const {
   return {{
       {"Open popup", open_popup},
-      {"Voice chat", voice_chat},
       {"Summarize", summarize},
       {"Explain", explain},
       {"Refine", refine},
@@ -129,9 +128,8 @@ Result<ShortcutConfig> ShortcutConfig::normalized() const {
   ShortcutConfig copy = *this;
   std::unordered_set<std::uint64_t> seen;
 
-  const std::array<std::pair<std::string_view, std::string*>, 7> fields = {{
+  const std::array<std::pair<std::string_view, std::string*>, 6> fields = {{
       {"Open popup", &copy.open_popup},
-      {"Voice chat", &copy.voice_chat},
       {"Summarize", &copy.summarize},
       {"Explain", &copy.explain},
       {"Refine", &copy.refine},
@@ -227,11 +225,6 @@ Result<AppConfig> AppConfig::normalized() const {
   if (!ap)
     return Result<AppConfig>::err(ap.error());
   copy.appearance = std::move(ap.value());
-
-  auto vc = copy.voice.normalized();
-  if (!vc)
-    return Result<AppConfig>::err(vc.error());
-  copy.voice = std::move(vc.value());
 
   return Result<AppConfig>::ok(std::move(copy));
 }
@@ -332,7 +325,6 @@ std::string to_string(ModelSource source) {
 void to_json(nlohmann::json& j, const ShortcutConfig& s) {
   j = nlohmann::json{
       {"openPopup", s.open_popup},
-      {"voiceChat", s.voice_chat},
       {"summarize", s.summarize},
       {"explain", s.explain},
       {"refine", s.refine},
@@ -351,7 +343,6 @@ void from_json(const nlohmann::json& j, ShortcutConfig& s) {
     }
   };
   read("openPopup", s.open_popup);
-  read("voiceChat", s.voice_chat);
   read("summarize", s.summarize);
   read("explain", s.explain);
   read("refine", s.refine);
@@ -380,7 +371,6 @@ void to_json(nlohmann::json& j, const AppConfig& c) {
       {"webSearchEnabled", c.web_search_enabled},
       {"shortcuts", c.shortcuts},
       {"appearance", c.appearance},
-      {"voice", c.voice},
   };
 }
 
@@ -453,9 +443,6 @@ void from_json(const nlohmann::json& j, AppConfig& c) {
   }
   if (j.contains("appearance") && j.at("appearance").is_object()) {
     c.appearance = j.at("appearance").get<Appearance>();
-  }
-  if (j.contains("voice") && j.at("voice").is_object()) {
-    c.voice = j.at("voice").get<VoiceConfig>();
   }
   // Legacy fields (visionEnabled, readRegion, readScreen) and secrets (apiKey) are ignored.
 }

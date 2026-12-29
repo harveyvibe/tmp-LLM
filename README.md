@@ -2,9 +2,11 @@
 
 # TempLLM (Native C++20)
 
-Trợ lý AI **C++20 native cho Windows** — không cần Node.js, WebView2 hay Rust runtime. TempLLM kết nối với Antigravity CLI, Ollama cục bộ hoặc bất kỳ API tương thích OpenAI nào để giải thích, tóm tắt, tinh chỉnh văn bản được chọn, đọc ảnh chụp màn hình/vùng chọn bằng OCR, đính kèm tệp, trò chuyện giọng nói và nghiên cứu web an toàn ngay trong cửa sổ popup nhẹ của Win32.
+Voice conversations and live screen sharing have moved to [Live Agent](https://github.com/harveyvibe/Live-agent).
 
-A lightweight **native C++20 Windows** AI assistant with zero Node.js, WebView2, or Rust runtime dependencies. TempLLM connects to Antigravity CLI, a local Ollama server, or any OpenAI-compatible API to explain, summarize, and refine selected text, run OCR on screen/region/window captures, inspect attached files, hold voice conversations, and perform SSRF-safe web research from a DWM-themed Win32 popup.
+Trợ lý AI **C++20 native cho Windows** — không cần Node.js, WebView2 hay Rust runtime. TempLLM kết nối với Antigravity CLI, Ollama cục bộ hoặc bất kỳ API tương thích OpenAI nào để giải thích, tóm tắt, tinh chỉnh văn bản được chọn, đọc ảnh chụp màn hình/vùng chọn bằng OCR, đính kèm tệp và nghiên cứu web an toàn ngay trong cửa sổ popup nhẹ của Win32.
+
+A lightweight **native C++20 Windows** AI assistant with zero Node.js, WebView2, or Rust runtime dependencies. TempLLM connects to Antigravity CLI, a local Ollama server, or any OpenAI-compatible API to explain, summarize, and refine selected text, run OCR on screen/region/window captures, inspect attached files, and perform SSRF-safe web research from a DWM-themed Win32 popup.
 
 ---
 
@@ -19,11 +21,8 @@ A lightweight **native C++20 Windows** AI assistant with zero Node.js, WebView2,
 | **Multi-turn Chat & Files** | Bounded conversation history (24 turns / 24 KB) and attached text files (up to 5 files, 512 KB each, 2 MB total) | Implemented |
 | **Web Research & Reader** | You.com free MCP / keyed REST search + SSRF-safe DNS-pinned HTML-to-Markdown webpage reader | Implemented |
 | **Agent Tool Loop** | Bounded tool calling (`web_search`, `read_webpage`, `read_attached_file`, max 12 steps) | Implemented |
-| **Voice Chat (Hands-free)** | Dedicated minimal translucent floating pill (`Ctrl+Alt+V`) with live audio waveform, VAD auto-listen, streaming sentence-by-sentence TTS, instant barge-in, and pluggable OpenAI-compatible STT/TTS (`faster-whisper` + `VieNeu-TTS v3 Turbo` VI + `Kokoro` EN) | Implemented |
-| **On-Demand Skills** | Standard `.agents/skills/<name>/SKILL.md` discovery under `%APPDATA%\TempLLM\skills` (0 tokens when empty; read-only skill access when populated) | Implemented |
-| **Live Voice & Screen Sharing** | On-device Vietnamese and English conversation (Zipformer/Parakeet STT + `gemma4:e2b-it-qat` + Piper TTS) that prepares its answer while you pause; optional screen sharing from the voice bar (`S`), off by default, which gives the model the text of the window you look at and what the mouse points at | Implemented |
-| **Prompt Templates** | 18 embedded Markdown prompt templates under `prompts/` compiled into `embedded_prompts.hpp` (including natural spoken Voice persona) | Implemented |
-| **Security & Persistence** | Atomic `settings.json` writes; optional API keys stored only in Windows Credential Manager (`TempLLM/You.com`, `TempLLM/OpenAiApiKey`, `TempLLM/VoiceApiKey`) | Implemented |
+| **Prompt Templates** | 17 embedded Markdown prompt templates under `prompts/` compiled into `embedded_prompts.hpp` | Implemented |
+| **Security & Persistence** | Atomic `settings.json` writes; optional API keys stored only in Windows Credential Manager (`TempLLM/You.com`, `TempLLM/OpenAiApiKey`) | Implemented |
 | **Desktop Integration** | System tray icon, configurable global hotkeys, single-instance guard, optional sign-in autostart | Implemented |
 | **CLI & CI Verification** | Headless `--version` and `--smoke-test` flags, `doctest` suites, Windows-only CI/CD, Auto-PR workflow, NSIS & portable ZIP | Implemented |
 
@@ -46,7 +45,6 @@ The global shortcuts below can be customized or cleared (disabled) in Settings (
 | Action / Tác vụ | Default Shortcut |
 | --- | --- |
 | Open popup / Mở cửa sổ popup | `Ctrl+Shift+Space` |
-| Voice chat (floating bar) / Trò chuyện giọng nói | `Ctrl+Alt+V` |
 | Summarize / Tóm tắt văn bản chọn | `Ctrl+Shift+S` |
 | Explain / Giải thích văn bản chọn | `Ctrl+Shift+E` |
 | Refine / Tinh chỉnh văn bản chọn | `Ctrl+Shift+R` |
@@ -63,8 +61,6 @@ The global shortcuts below can be customized or cleared (disabled) in Settings (
 - *(Alternative backend, Settings > General)* **[Ollama](https://ollama.com)** running locally (default: `http://localhost:11434`). You can override the selected model via the `TEMPLLM_OLLAMA_MODEL` environment variable.
 - *(Alternative backend, Settings > General)* **OpenAI-Compatible API**: connect any server implementing `GET /models` and `POST /chat/completions` (streaming SSE or JSON, including OpenAI, OpenRouter, LM Studio, vLLM, llama.cpp, or custom local adapters), with optional API key stored in Windows Credential Manager (`TempLLM/OpenAiApiKey`).
 - *(Optional)* **You.com API key** for keyed REST search (`https://ydc-index.io/v1/search`), stored securely in Windows Credential Manager. Without a key, TempLLM uses the free You.com MCP endpoint (`https://api.you.com/mcp?profile=free`).
-- *(Optional, for Voice Chat)* **Python 3.10+** for the local open-source voice sidecar (`scripts/setup-voice.ps1`), or any OpenAI-compatible `/v1/audio/transcriptions` and `/v1/audio/speech` server configured in **Settings > Voice**. See [`voice/README.md`](voice/README.md).
-- *(Optional, for live voice)* Run `ollama pull gemma4:e2b-it-qat` (about 4 GB). A GPU with 4 GB of VRAM is enough. Live mode understands Vietnamese and English; turn it off in **Settings > Voice** for other languages.
 
 ### Build Tools
 - **CMake 3.20+** and **Ninja**
@@ -150,7 +146,7 @@ Khi push nhánh `feat/**`, `feature/**`, `fix/**`, `chore/**`, `refactor/**`, ho
 Runs 6 stages with timing and colored status output (auto-prepends `C:\msys64\ucrt64\bin` for `windows-mingw*` presets):
 
 1. Format check (`clang-format --dry-run --Werror`)
-2. Prompt (18 files) & `VERSION` / `CHANGELOG.md` consistency check
+2. Prompt (17 files) & `VERSION` / `CHANGELOG.md` consistency check
 3. CMake configure + build
 4. CTest full suite
 5. Headless smoke checks (`--version`, `--smoke-test`)

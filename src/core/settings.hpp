@@ -2,7 +2,6 @@
 
 #include "core/appearance.hpp"
 #include "core/result.hpp"
-#include "core/voice.hpp"
 
 #include <array>
 #include <cstdint>
@@ -47,14 +46,13 @@ struct ParsedShortcut {
 
 struct ShortcutConfig {
   std::string open_popup = "Ctrl+Shift+Space";
-  std::string voice_chat = "Ctrl+Alt+V";
   std::string summarize = "Ctrl+Shift+S";
   std::string explain = "Ctrl+Shift+E";
   std::string refine = "Ctrl+Shift+R";
   std::string capture_screen = "Ctrl+Shift+I";
   std::string capture_region = "Ctrl+Shift+G";
 
-  [[nodiscard]] std::array<std::pair<std::string_view, std::string_view>, 7> bindings() const;
+  [[nodiscard]] std::array<std::pair<std::string_view, std::string_view>, 6> bindings() const;
   [[nodiscard]] Result<ShortcutConfig> normalized() const;
   bool operator==(const ShortcutConfig& other) const = default;
 };
@@ -82,7 +80,6 @@ struct AppConfig {
   bool web_search_enabled = true;
   ShortcutConfig shortcuts;
   Appearance appearance;
-  VoiceConfig voice;
 
   [[nodiscard]] Result<AppConfig> normalized() const;
   bool operator==(const AppConfig& other) const = default;

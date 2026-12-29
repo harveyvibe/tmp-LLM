@@ -22,25 +22,12 @@ struct AntigravityOptions {
   std::vector<AntigravityAccount> accounts;
   std::filesystem::path workspace;
   bool web_search = false;
-  bool voice_mode = false;
-  std::filesystem::path skills_dir;
-  std::string voice_persona;
 };
 
 // Finds agy.exe and the accounts signed in on this machine. TEMPLLM_AGY overrides the executable;
 // a non-empty account_dir restricts the choice to that account.
 [[nodiscard]] AntigravityOptions discover_antigravity(const std::string& account_dir,
                                                       bool web_search);
-
-// Same as discover_antigravity, configured for lightweight incognito voice chat with optional
-// read-only skills mirrored into an isolated workspace.
-[[nodiscard]] AntigravityOptions discover_antigravity_voice(const std::string& account_dir,
-                                                            bool web_search,
-                                                            const std::filesystem::path& skills_dir,
-                                                            std::string voice_persona = {});
-
-// Default skills directory (%APPDATA%\TempLLM\skills).
-[[nodiscard]] std::filesystem::path default_skills_dir();
 
 // Chat through `agy acp`. The process stays alive between turns; a single ACP session is reused
 // across turns of the same conversation to avoid re-sending system prompts and history.
@@ -100,7 +87,6 @@ private:
   std::size_t account_ = 0;
   std::uint64_t next_id_ = 1;
   bool initialized_ = false;
-  bool has_skills_ = false;
   std::string active_session_id_;
   std::string active_session_model_;
   std::size_t active_session_turns_ = 0;
