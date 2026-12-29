@@ -78,6 +78,7 @@ private:
   void start_new_conversation();
   void cancel_active_turn();
   void submit_prompt(const core::PromptIntent& intent);
+  void open_deepseek(const core::PromptIntent& intent, bool direct_link);
   void attach_file_dialog();
   void show_plus_menu();
   void show_model_menu();

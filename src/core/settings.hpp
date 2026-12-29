@@ -58,7 +58,7 @@ struct ShortcutConfig {
 };
 
 enum class OcrEngine { Windows, Ollama };
-enum class Backend { Antigravity, Ollama, OpenAI };
+enum class Backend { Antigravity, Ollama, OpenAI, DeepSeekWeb };
 enum class ModelSource { Settings, Environment, None };
 
 struct AppConfig {

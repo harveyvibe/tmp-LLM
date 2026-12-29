@@ -482,7 +482,7 @@ std::optional<std::string> read_clipboard_text() {
   return result;
 }
 
-core::Result<void> write_clipboard_text(std::string_view utf8) {
+core::Result<void> write_clipboard_text(std::string_view utf8, HWND owner) {
   const std::wstring wide = utf8_to_wide(utf8);
   const std::size_t bytes = (wide.size() + 1) * sizeof(wchar_t);
   HGLOBAL hmem = GlobalAlloc(GMEM_MOVEABLE, bytes);
@@ -497,7 +497,7 @@ core::Result<void> write_clipboard_text(std::string_view utf8) {
   memcpy(dst, wide.c_str(), bytes);
   GlobalUnlock(hmem);
 
-  if (!OpenClipboard(nullptr)) {
+  if (!OpenClipboard(owner)) {
     GlobalFree(hmem);
     return core::Result<void>::err("Could not open the Windows clipboard.");
   }
