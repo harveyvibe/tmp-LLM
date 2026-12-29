@@ -45,48 +45,9 @@ std::string agent_definition(bool web_search) {
   return out;
 }
 
-std::string voice_agent_definition(bool web_search, bool has_skills,
-                                   std::string_view custom_persona) {
-  std::string tools;
-  if (web_search)
-    tools.append("search_web");
-  if (has_skills) {
-    if (!tools.empty())
-      tools.append(", ");
-    tools.append("read_file");
-  }
-
-  std::string out = "---\nname: ";
-  out.append(kVoiceAgentName);
-  out.append("\ndescription: TempLLM incognito voice chat.\ntools: [");
-  out.append(tools);
-  out.append("]\n---\n");
-  if (!custom_persona.empty()) {
-    out.append(custom_persona);
-    if (out.back() != '\n')
-      out.push_back('\n');
-  } else {
-    out.append("You are TempLLM in a casual, incognito voice chat. Answer naturally like a real "
-               "person in plain spoken prose (1-3 short sentences, no markdown, no bullets, no "
-               "LaTeX). In Vietnamese, address as \"mình\" and \"bạn\".\n");
-  }
-  if (has_skills) {
-    out.append("Only read SKILL.md files under .agents/skills/ when clearly needed; otherwise "
-               "answer directly.\n");
-  } else {
-    out.append("You have no tools or files; answer directly.\n");
-  }
-  return out;
-}
-
 bool tool_allowed(std::string_view name, bool web_search) {
-  return tool_allowed(name, web_search, false);
-}
-
-bool tool_allowed(std::string_view name, bool web_search, bool allow_skill_read) {
   // manage_task is always present and only manages the agent's own background tasks.
-  return name == "manage_task" || (web_search && name == "search_web") ||
-         (allow_skill_read && name == "read_file");
+  return name == "manage_task" || (web_search && name == "search_web");
 }
 
 nlohmann::json prompt_blocks(const std::vector<ChatMessage>& messages) {

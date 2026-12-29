@@ -68,9 +68,6 @@ add_library(templlm_core STATIC
   src/core/acp.cpp
   src/core/popup_position.cpp
   src/core/markdown.cpp
-  src/core/voice.cpp
-  src/core/endpointer.cpp
-  src/core/skills.cpp
   src/core/latex.cpp
   src/core/text_edit.cpp
 )
@@ -112,12 +109,6 @@ if(TEMPLLM_BUILD_APP)
     src/win32/openai_provider.cpp
     src/win32/antigravity_provider.cpp
     src/win32/capture_input.cpp
-    src/win32/audio_io.cpp
-    src/win32/voice_sidecar.cpp
-    src/win32/voice_turn.cpp
-    src/win32/screen_share.cpp
-    src/win32/pointer_target.cpp
-    src/win32/screen_text.cpp
   )
   target_link_libraries(templlm_win32
     PUBLIC
@@ -141,7 +132,6 @@ if(TEMPLLM_BUILD_APP)
       shlwapi
       version
       msimg32
-      winmm
       runtimeobject
   )
   templlm_set_warnings(templlm_win32)
@@ -157,7 +147,6 @@ if(TEMPLLM_BUILD_APP)
     src/ui/window_picker.cpp
     src/ui/settings_dialog.cpp
     src/ui/popup_window.cpp
-    src/ui/voice_bar.cpp
     src/ui/app.cpp
     src/main.cpp
     src/resources/templlm.rc
@@ -200,9 +189,6 @@ if(TEMPLLM_BUILD_TESTS)
     tests/test_ollama_protocol.cpp
     tests/test_openai_protocol.cpp
     tests/test_popup_position_markdown.cpp
-    tests/test_voice.cpp
-    tests/test_endpointer.cpp
-    tests/test_skills.cpp
     tests/test_latex_text_edit.cpp
   )
   target_link_libraries(templlm_core_tests PRIVATE templlm_core)
@@ -227,13 +213,5 @@ if(TEMPLLM_BUILD_TESTS)
       )
     endif()
     add_test(NAME templlm_win32_tests COMMAND templlm_win32_tests)
-
-    # Manual benchmark: needs a running voice sidecar and Ollama, so it is not part of ctest.
-    add_executable(voice_latency EXCLUDE_FROM_ALL tests/voice_latency.cpp)
-    target_link_libraries(voice_latency PRIVATE templlm_win32)
-    templlm_set_warnings(voice_latency)
-    if(MINGW)
-      target_link_options(voice_latency PRIVATE -static -static-libgcc -static-libstdc++)
-    endif()
   endif()
 endif()

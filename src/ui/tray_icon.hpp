@@ -11,7 +11,6 @@ inline constexpr UINT kTrayCallbackMessage = WM_APP + 50;
 
 enum TrayMenuCommand : UINT {
   kTrayOpenPopup = 2001,
-  kTrayVoiceChat = 2007,
   kTrayCaptureScreen = 2002,
   kTrayCaptureRegion = 2003,
   kTraySettings = 2004,

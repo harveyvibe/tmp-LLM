@@ -23,7 +23,6 @@ TEST_CASE("AppConfig and Appearance defaults match specification") {
   CHECK(cfg.ocr_assistance == false);
 
   CHECK(cfg.shortcuts.open_popup == "Ctrl+Shift+Space");
-  CHECK(cfg.shortcuts.voice_chat == "Ctrl+Alt+V");
   CHECK(cfg.shortcuts.summarize == "Ctrl+Shift+S");
   CHECK(cfg.shortcuts.explain == "Ctrl+Shift+E");
   CHECK(cfg.shortcuts.refine == "Ctrl+Shift+R");
@@ -291,4 +290,15 @@ TEST_CASE("validate_search_api_key validates format, empties, whitespace, contro
   CHECK(validate_search_api_key(std::string("abc\x80"
                                             "def"))
             .is_err());
+}
+
+TEST_CASE("Legacy speech settings cannot disable or replace chat shortcuts") {
+  const nlohmann::json legacy = {{"voice", {{"ttsSpeed", -2}}},
+                                 {"shortcuts", {{"openPopup", "Alt+P"}, {"voiceChat", "Alt+P"}}}};
+  auto normalized = legacy.get<AppConfig>().normalized();
+  REQUIRE(normalized.is_ok());
+  CHECK(normalized.value().shortcuts.open_popup == "Alt+P");
+  const nlohmann::json saved = normalized.value();
+  CHECK_FALSE(saved.contains("voice"));
+  CHECK_FALSE(saved.at("shortcuts").contains("voiceChat"));
 }

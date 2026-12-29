@@ -45,7 +45,7 @@ int run_smoke_test() {
     return 1;
   }
 
-  // Verify all 18 embedded prompt templates render cleanly.
+  // Verify all embedded prompt templates render cleanly.
   const std::array<templlm::core::templates::Binding, 6> bindings = {{
       {"capabilities", "enabled"},
       {"clock_context", "clock"},

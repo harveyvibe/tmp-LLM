@@ -28,21 +28,14 @@ TEST_CASE("acp agent definition grants no file or shell tools") {
   CHECK(acp::tool_allowed("search_web", true));
   CHECK_FALSE(acp::tool_allowed("search_web", false));
   CHECK_FALSE(acp::tool_allowed("read_file", true));
-  CHECK(acp::tool_allowed("read_file", false, true));
   CHECK_FALSE(acp::tool_allowed("run_command", true));
-  CHECK_FALSE(acp::tool_allowed("run_command", true, true));
   CHECK_FALSE(acp::tool_allowed("", true));
-
-  CHECK(acp::voice_agent_definition(false, false).find("tools: []") != std::string::npos);
-  CHECK(acp::voice_agent_definition(false, true).find("tools: [read_file]") != std::string::npos);
-  CHECK(acp::voice_agent_definition(true, true).find("tools: [search_web, read_file]") !=
-        std::string::npos);
 }
 
 TEST_CASE("acp prompt_blocks_for_turn sends only latest user message when reusing session") {
   ChatMessage system;
   system.role = ChatRole::System;
-  system.content = "Voice system prompt.";
+  system.content = "Chat system prompt.";
   ChatMessage first;
   first.content = "first question";
   ChatMessage reply;

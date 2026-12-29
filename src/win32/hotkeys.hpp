@@ -17,7 +17,6 @@ enum HotkeyId : int {
   kHotkeyRefine = 4,
   kHotkeyCaptureScreen = 5,
   kHotkeyCaptureRegion = 6,
-  kHotkeyVoiceChat = 7,
 };
 
 struct RegisteredHotkey {

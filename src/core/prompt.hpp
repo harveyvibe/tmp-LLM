@@ -80,12 +80,6 @@ void set_web_search_context(std::vector<ChatMessage>& messages, WebSearchState s
 
 [[nodiscard]] Result<std::vector<ChatMessage>> build_prompt(const PromptRequest& request);
 
-// Builds a minimal-token incognito voice conversation prompt with optional custom persona and
-// on-demand skills catalog (0 extra tokens when skills_catalog is empty).
-[[nodiscard]] Result<std::vector<ChatMessage>>
-build_voice_prompt(std::string_view user_text, std::string_view custom_system_prompt = {},
-                   std::string_view skills_catalog = {});
-
 [[nodiscard]] std::string to_string(ChatRole role);
 void to_json(nlohmann::json& j, const ChatMessage& m);
 void from_json(const nlohmann::json& j, ChatMessage& m);

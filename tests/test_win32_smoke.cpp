@@ -5,13 +5,10 @@
 #include "win32/hotkeys.hpp"
 #include "win32/ollama_provider.hpp"
 #include "win32/openai_provider.hpp"
-#include "win32/pointer_target.hpp"
 #include "win32/screen_capture.hpp"
-#include "win32/screen_share.hpp"
 #include "win32/selection_capture.hpp"
 #include "win32/selection_replacement.hpp"
 #include "win32/settings_store.hpp"
-#include "win32/voice_turn.hpp"
 #include "win32/win_utils.hpp"
 #include "win32/windows_ocr.hpp"
 #include "win32/winhttp_client.hpp"
@@ -66,9 +63,6 @@ public:
 
   [[nodiscard]] std::string base_url() const { return "http://127.0.0.1:" + std::to_string(port_); }
 
-  std::atomic<int> speech_failures{0};
-  std::atomic<std::size_t> speech_bytes{60};
-
 private:
   void serve() {
     while (!stop_.load()) {
@@ -113,19 +107,6 @@ private:
                "{\"message\":{\"content\":\"WinHTTP!\"},\"done\":false}\n"
                "{\"message\":{\"content\":\"\"},\"done\":true,\"eval_count\":2,\"eval_duration\":"
                "500000000}\n";
-      } else if (request_line.find("POST /v1/audio/transcriptions ") == 0) {
-        body = R"({"text":"xin chao"})";
-      } else if (request_line.find("POST /v1/audio/speech ") == 0) {
-        if (speech_failures > 0) {
-          --speech_failures;
-          const std::string failed = "HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\n"
-                                     "Connection: close\r\n\r\n";
-          send(client, failed.data(), static_cast<int>(failed.size()), 0);
-          closesocket(client);
-          continue;
-        }
-        content_type = "audio/wav";
-        body = std::string(speech_bytes, 'x');
       } else if (request_line.find("GET /v1/models ") == 0) {
         if (req.find("Authorization: Bearer test-token") == std::string::npos) {
           const std::string unauth =
@@ -494,162 +475,4 @@ TEST_CASE("win32 OpenAiProvider loopback SSE, JSON fallback, and Bearer auth int
   REQUIRE(json_reply.is_ok());
   CHECK(non_streamed == "Non-stream OK");
   CHECK(json_reply.value().content == "Non-stream OK");
-}
-
-TEST_CASE("voice turn stays silent until the gate opens and drops cancelled replies") {
-  using namespace templlm;
-  LoopbackHttpServer server;
-  std::atomic<int> clips{0};
-  std::atomic<bool> generated{false};
-
-  win32::VoiceTurnOptions turn;
-  turn.voice.stt_base_url = server.base_url() + "/v1";
-  turn.voice.tts_base_url = server.base_url() + "/v1";
-  turn.build_messages = [](const std::string& text, core::SpeechLanguage) {
-    core::ChatMessage message;
-    message.content = text;
-    return std::optional(std::vector<core::ChatMessage>{message});
-  };
-  turn.chat = [&](std::vector<core::ChatMessage> messages, const core::CancellationToken&,
-                  const core::GenerationCallback& on_event) {
-    core::ChatMessage reply;
-    reply.content = "You said " + messages.back().content + ". Bye.";
-    on_event({core::GenerationEventKind::Delta, reply.content});
-    generated = true;
-    return core::Result<core::ChatMessage, core::ProviderError>::ok(reply);
-  };
-  turn.play = [&](const std::vector<std::uint8_t>& wav, const core::CancellationToken&) {
-    CHECK(wav.size() == 60u);
-    ++clips;
-  };
-  const std::vector<std::int16_t> samples(160, 1000);
-
-  SUBCASE("answer is prepared early but only played once the gate opens") {
-    win32::PlaybackGate gate;
-    win32::VoiceTurnResult result;
-    std::thread worker([&] { result = win32::run_voice_turn(turn, samples, 16000, gate, {}); });
-    for (int i = 0; i < 200 && !generated; ++i)
-      Sleep(10);
-    Sleep(100);
-    CHECK(generated);
-    CHECK(clips == 0);
-    gate.open();
-    worker.join();
-    CHECK(clips == 2);
-    CHECK(result.user_text == "xin chao");
-    CHECK(result.reply == "You said xin chao. Bye.");
-    CHECK(result.error.empty());
-  }
-
-  SUBCASE("cancelling a prepared answer never plays it") {
-    win32::PlaybackGate gate;
-    const core::CancellationToken cancel;
-    std::thread worker([&] { (void)win32::run_voice_turn(turn, samples, 16000, gate, cancel); });
-    for (int i = 0; i < 200 && !generated; ++i)
-      Sleep(10);
-    cancel.cancel();
-    worker.join();
-    CHECK(clips == 0);
-  }
-
-  win32::PlaybackGate open_gate;
-  open_gate.open();
-  int recoveries = 0;
-
-  SUBCASE("a failed speech server is recovered once and the sentence is retried") {
-    server.speech_failures = 1;
-    turn.recover_speech = [&](const core::CancellationToken&) { return ++recoveries > 0; };
-    const auto result = win32::run_voice_turn(turn, samples, 16000, open_gate, {});
-    CHECK(recoveries == 1);
-    CHECK(clips == 2);
-    CHECK(result.error.empty());
-  }
-
-  SUBCASE("a speech failure is an error only when nothing was played") {
-    server.speech_failures = 1;
-    auto result = win32::run_voice_turn(turn, samples, 16000, open_gate, {});
-    CHECK(clips == 1);
-    CHECK(result.error.empty());
-
-    server.speech_failures = 100;
-    turn.recover_speech = [&](const core::CancellationToken&) { return ++recoveries > 0; };
-    result = win32::run_voice_turn(turn, samples, 16000, open_gate, {});
-    CHECK(recoveries == 1);
-    CHECK_FALSE(result.played_audio);
-    CHECK_FALSE(result.error.empty());
-  }
-
-  SUBCASE("a clip with only a WAV header is skipped") {
-    server.speech_bytes = 44;
-    const auto result = win32::run_voice_turn(turn, samples, 16000, open_gate, {});
-    CHECK(clips == 0);
-    CHECK_FALSE(result.played_audio);
-  }
-}
-
-TEST_CASE("the text under the pointer is found by row, not by table column") {
-  using templlm::win32::OcrWord;
-  using templlm::win32::words_at;
-  const std::vector<OcrWord> words = {
-      {"41.7", 20, 100, 40, 20},           {"GB", 66, 100, 24, 20},   {"Program", 100, 100, 80, 20},
-      {"Files", 188, 100, 50, 20},         {"23.9", 20, 130, 40, 20}, {"GB", 66, 130, 24, 20},
-      {"$Recycle.Bin", 100, 130, 120, 20}, {"71", 600, 130, 20, 20},  {"%", 626, 130, 16, 20},
-  };
-  CHECK(words_at(words, 150, 141) == "23.9 GB $Recycle.Bin");
-  CHECK(words_at(words, 300, 141) == "23.9 GB $Recycle.Bin");
-  CHECK(words_at(words, 610, 141) == "71 %");
-  CHECK(words_at(words, 150, 110) == "41.7 GB Program Files");
-  CHECK(words_at(words, 150, 400).empty());
-  CHECK(words_at({}, 0, 0).empty());
-}
-
-TEST_CASE("Windows OCR reads words with their positions") {
-  using namespace templlm::win32;
-  constexpr int kWidth = 600;
-  constexpr int kHeight = 120;
-  BITMAPINFO info{};
-  info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
-  info.bmiHeader.biWidth = kWidth;
-  info.bmiHeader.biHeight = -kHeight;
-  info.bmiHeader.biPlanes = 1;
-  info.bmiHeader.biBitCount = 32;
-  void* bits = nullptr;
-  HDC dc = CreateCompatibleDC(nullptr);
-  HBITMAP bitmap = CreateDIBSection(dc, &info, DIB_RGB_COLORS, &bits, nullptr, 0);
-  REQUIRE(bitmap != nullptr);
-  HGDIOBJ old_bitmap = SelectObject(dc, bitmap);
-  HFONT font = CreateFontW(-32, 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, 0, 0, L"Arial");
-  HGDIOBJ old_font = SelectObject(dc, font);
-  PatBlt(dc, 0, 0, kWidth, kHeight, WHITENESS);
-  TextOutW(dc, 20, 10, L"Program Files", 13);
-  TextOutW(dc, 20, 65, L"Recycle Bin", 11);
-  GdiFlush();
-  BgraImage image;
-  image.width = kWidth;
-  image.height = kHeight;
-  const auto* first = static_cast<const std::uint8_t*>(bits);
-  image.pixels.assign(first, first + kWidth * kHeight * 4);
-  SelectObject(dc, old_font);
-  SelectObject(dc, old_bitmap);
-  DeleteObject(font);
-  DeleteObject(bitmap);
-  DeleteDC(dc);
-
-  const auto words = recognize_words(image);
-  if (words.empty()) {
-    MESSAGE("Windows OCR has no language installed here; skipped.");
-    return;
-  }
-  CHECK(words_at(words, 60, 85) == "Recycle Bin");
-  CHECK(words_at(words, 60, 30) == "Program Files");
-}
-
-TEST_CASE("screen share keeps no frame once stopped") {
-  templlm::win32::ScreenShare share;
-  CHECK_FALSE(share.active());
-  share.start(50, 64);
-  CHECK(share.active());
-  share.stop();
-  CHECK_FALSE(share.active());
-  CHECK(share.latest().empty());
 }

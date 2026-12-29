@@ -16,20 +16,13 @@
 namespace templlm::core::acp {
 
 inline constexpr std::string_view kAgentName = "templlm";
-inline constexpr std::string_view kVoiceAgentName = "templlm-voice";
 inline constexpr std::size_t kMaxInlineAttachmentBytes = 60000;
 
 // Workspace agent definition. The tool list is what keeps the CLI agent away from files and the
 // shell, so selected or captured text cannot drive it there.
 [[nodiscard]] std::string agent_definition(bool web_search);
 
-// Lightweight incognito voice chat agent definition. Grants zero tools by default; only enables
-// read_file when user skills are installed in the isolated workspace .agents/skills/ directory.
-[[nodiscard]] std::string voice_agent_definition(bool web_search, bool has_skills,
-                                                 std::string_view custom_persona = {});
-
 [[nodiscard]] bool tool_allowed(std::string_view name, bool web_search);
-[[nodiscard]] bool tool_allowed(std::string_view name, bool web_search, bool allow_skill_read);
 
 // Flattens a conversation into the content blocks of one session/prompt call.
 [[nodiscard]] nlohmann::json prompt_blocks(const std::vector<ChatMessage>& messages);

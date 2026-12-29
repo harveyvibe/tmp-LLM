@@ -28,9 +28,9 @@ std::vector<Binding> bindings_for(TemplateId id) {
 
 } // namespace
 
-TEST_CASE("All 18 templates have unique names and render cleanly") {
+TEST_CASE("All 17 templates have unique names and render cleanly") {
   const auto catalog = all();
-  REQUIRE(catalog.size() == 18u);
+  REQUIRE(catalog.size() == 17u);
 
   std::set<std::string_view> names;
   for (const auto& tpl : catalog) {
