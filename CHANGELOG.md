@@ -3,6 +3,7 @@
 ## v0.13.1
 
 - Fixed LaTeX formulas in replies: accents such as `\hat{A}` and subscripts were drawn far from their letter, and a line with a formula was several times too tall.
+- Formulas in table cells now line up with the text in neighbouring cells.
 
 ## v0.13.0
 

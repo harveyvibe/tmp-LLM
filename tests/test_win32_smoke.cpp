@@ -495,6 +495,9 @@ TEST_CASE("Inline math keeps the line height of the surrounding text") {
 
     view.set_markdown(R"(bound $c \cdot \hat{A}_t$ when $r_t(\theta)$ grows)", {}, theme);
     CHECK(view.content_height() - one_line < line_step / 2);
+
+    view.set_markdown("$x$", {}, theme);
+    CHECK(view.content_height() == one_line);
   }
   DestroyWindow(parent);
 }
