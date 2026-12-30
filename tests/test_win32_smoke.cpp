@@ -1,6 +1,7 @@
 #include "core/base64.hpp"
 #include "core/settings.hpp"
 #include "ui/reply_images.hpp"
+#include "ui/rich_markdown.hpp"
 
 #include "win32/hotkeys.hpp"
 #include "win32/ollama_provider.hpp"
@@ -475,4 +476,25 @@ TEST_CASE("win32 OpenAiProvider loopback SSE, JSON fallback, and Bearer auth int
   REQUIRE(json_reply.is_ok());
   CHECK(non_streamed == "Non-stream OK");
   CHECK(json_reply.value().content == "Non-stream OK");
+}
+
+TEST_CASE("Inline math keeps the line height of the surrounding text") {
+  HWND parent = CreateWindowExW(0, L"STATIC", L"", WS_POPUP, 0, 0, 640, 480, nullptr, nullptr,
+                                GetModuleHandleW(nullptr), nullptr);
+  REQUIRE(parent != nullptr);
+  {
+    const templlm::ui::ResolvedTheme theme;
+    templlm::ui::RichMarkdownView view;
+    REQUIRE(view.create(parent, 1, 0, 0, 640, 480));
+
+    view.set_markdown("one line", {}, theme);
+    const int one_line = view.content_height();
+    view.set_markdown("one\n\ntwo", {}, theme);
+    const int line_step = view.content_height() - one_line;
+    REQUIRE(line_step > 0);
+
+    view.set_markdown(R"(bound $c \cdot \hat{A}_t$ when $r_t(\theta)$ grows)", {}, theme);
+    CHECK(view.content_height() - one_line < line_step / 2);
+  }
+  DestroyWindow(parent);
 }

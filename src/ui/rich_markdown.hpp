@@ -40,6 +40,7 @@ public:
   void clear();
 
   [[nodiscard]] HWND hwnd() const noexcept { return hwnd_; }
+  [[nodiscard]] int content_height() const noexcept { return content_height_; }
   void handle_notify_link(NMHDR* nmhdr);
 
 private:

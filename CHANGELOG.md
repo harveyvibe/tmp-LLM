@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.13.1
+
+- Fixed LaTeX formulas in replies: accents such as `\hat{A}` and subscripts were drawn far from their letter, and a line with a formula was several times too tall.
+
 ## v0.13.0
 
 - Moved voice conversations and live screen sharing to [Live Agent](https://github.com/harveyvibe/Live-agent). TempLLM keeps chat, attachments, quick actions, screenshots and OCR.
