@@ -6,16 +6,6 @@
 
 using namespace templlm::core;
 
-TEST_CASE("DeepSeek Web round-trips independently of API and local model settings") {
-  const auto cfg =
-      nlohmann::json{{"backend", "deepseek-web"}, {"openaiModel", "other"}}.get<AppConfig>();
-  const auto snap = make_settings_snapshot(cfg, "local-override", false, false);
-  CHECK(nlohmann::json(cfg).at("backend") == "deepseek-web");
-  CHECK(snap.effective_model == "DeepSeek Web");
-  CHECK(snap.config.openai_model == "other");
-  CHECK_FALSE(snap.has_openai_api_key);
-}
-
 TEST_CASE("AppConfig and Appearance defaults match specification") {
   const AppConfig cfg;
   CHECK(cfg.ollama_base_url == "http://localhost:11434");

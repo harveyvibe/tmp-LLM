@@ -237,11 +237,6 @@ SettingsSnapshot make_settings_snapshot(const AppConfig& config,
   snap.has_search_api_key = has_search_api_key;
   snap.has_openai_api_key = has_openai_api_key;
 
-  if (config.backend == Backend::DeepSeekWeb) {
-    snap.effective_model = "DeepSeek Web";
-    return snap;
-  }
-
   if (config.backend == Backend::Antigravity) {
     snap.effective_model = config.antigravity_model;
     snap.model_source = ModelSource::Settings;
@@ -307,8 +302,6 @@ std::string to_string(Backend backend) {
     return "ollama";
   case Backend::OpenAI:
     return "openai";
-  case Backend::DeepSeekWeb:
-    return "deepseek-web";
   }
   return "antigravity";
 }
@@ -391,8 +384,6 @@ void from_json(const nlohmann::json& j, AppConfig& c) {
       c.backend = Backend::Ollama;
     } else if (b == "openai") {
       c.backend = Backend::OpenAI;
-    } else if (b == "deepseek-web") {
-      c.backend = Backend::DeepSeekWeb;
     } else {
       c.backend = Backend::Antigravity;
     }

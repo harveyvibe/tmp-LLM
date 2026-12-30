@@ -1,7 +1,6 @@
 #include "core/prompt.hpp"
 
 #include "core/templates.hpp"
-#include "core/url.hpp"
 #include "core/utf8.hpp"
 
 #include <array>
@@ -211,38 +210,6 @@ Result<std::vector<ChatMessage>> build_prompt(const PromptRequest& request) {
   user_msg.content = std::move(user_content);
 
   return Result<std::vector<ChatMessage>>::ok({std::move(system_msg), std::move(user_msg)});
-}
-
-Result<DeepSeekWebPrompt> build_deepseek_web_prompt(PromptRequest request, bool has_files,
-                                                    bool direct_link) {
-  using WebResult = Result<DeepSeekWebPrompt>;
-  if (has_files || request.has_image) {
-    return WebResult::err("Attach files or images directly in DeepSeek Chat. No question sent.");
-  }
-  // The website has its own instructions and search tools. Only share user-facing text.
-  request.context.reset();
-  if (const auto* research = std::get_if<IntentResearch>(&request.intent)) {
-    request.intent =
-        IntentCustom{"Research this question and cite reliable sources. " + research->instruction};
-  }
-  auto messages = build_prompt(request);
-  if (!messages)
-    return WebResult::err(messages.error());
-
-  DeepSeekWebPrompt prompt{kDeepSeekChatUrl, std::move(messages.value().back().content)};
-  const auto* custom = std::get_if<IntentCustom>(&request.intent);
-  if (custom && !request.selected_text)
-    prompt.text = utf8::trim_ascii(custom->instruction);
-  if (direct_link) {
-    if (!custom || request.selected_text)
-      return WebResult::err("Press Enter to copy selected text and paste it in DeepSeek.");
-    // Optional landing-page link. The browser can retain the entire URL in history.
-    prompt.url += "?q=" + url::encode_query_component(prompt.text) +
-                  "&autosend=1&source=landing&search=0&thinking=1";
-    if (prompt.url.size() > 2000)
-      return WebResult::err("Question too long for a link. Press Enter to copy and open DeepSeek.");
-  }
-  return WebResult::ok(std::move(prompt));
 }
 
 std::string to_string(ChatRole role) {
