@@ -198,7 +198,10 @@ if(TEMPLLM_BUILD_TESTS)
 
   if(TEMPLLM_BUILD_APP)
     add_executable(templlm_win32_tests
+      src/ui/theme.cpp
+      src/ui/rich_markdown.cpp
       src/ui/reply_images.cpp
+      src/ui/image_viewer.cpp
       tests/test_main.cpp
       tests/test_win32_smoke.cpp
     )

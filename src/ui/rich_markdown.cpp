@@ -67,13 +67,57 @@ HFONT make_font(const std::wstring& face, int px, int weight, bool italic = fals
                      face.c_str());
 }
 
+int em(int font_px, double factor) {
+  return static_cast<int>(std::llround(font_px * factor));
+}
+
+struct InkExtents {
+  int ascent = 0;
+  int descent = 0;
+};
+
+// Vertical extents of the glyphs themselves. Math layout must not use TEXTMETRIC: Cambria Math
+// declares an ascent and descent several times the em size to leave room for its tallest glyphs.
+InkExtents measure_ink(HDC hdc, const std::wstring& text, int font_px) {
+  const InkExtents nominal{em(font_px, 0.72), em(font_px, 0.22)};
+  const MAT2 identity{{0, 1}, {0, 0}, {0, 0}, {0, 1}};
+  InkExtents out;
+  for (const wchar_t c : text) {
+    WORD glyph = 0xFFFF;
+    GLYPHMETRICS gm{};
+    // Glyphs drawn through font fallback (or surrogate pairs) cannot be measured in this font.
+    const bool measured =
+        GetGlyphIndicesW(hdc, &c, 1, &glyph, GGI_MARK_NONEXISTING_GLYPHS) != GDI_ERROR &&
+        glyph != 0xFFFF &&
+        GetGlyphOutlineW(hdc, c, GGO_METRICS, &gm, 0, nullptr, &identity) != GDI_ERROR;
+    const int top = static_cast<int>(gm.gmptGlyphOrigin.y);
+    out.ascent = std::max(out.ascent, measured ? top : nominal.ascent);
+    out.descent =
+        std::max(out.descent, measured ? static_cast<int>(gm.gmBlackBoxY) - top : nominal.descent);
+  }
+  return out;
+}
+
+void draw_math_text(HDC hdc, HFONT font, const std::wstring& text, int x, int baseline_y,
+                    COLORREF color) {
+  HGDIOBJ old = SelectObject(hdc, font);
+  const UINT old_align = SetTextAlign(hdc, TA_LEFT | TA_BASELINE);
+  SetTextColor(hdc, color);
+  SetBkMode(hdc, TRANSPARENT);
+  ExtTextOutW(hdc, x, baseline_y, 0, nullptr, text.c_str(), static_cast<UINT>(text.size()),
+              nullptr);
+  SetTextAlign(hdc, old_align);
+  SelectObject(hdc, old);
+}
+
 bool is_math_operator_spacing(std::string_view t) {
   return t == "+" || t == "\xE2\x88\x92" || t == "=" || t == "<" || t == ">" ||
          t == "\xE2\x89\xA4" || t == "\xE2\x89\xA5" || t == "\xE2\x89\xA0" || t == "\xE2\x89\x88" ||
          t == "\xE2\x89\xA1" || t == "\xC3\x97" || t == "\xC3\xB7" || t == "\xC2\xB1" ||
          t == "\xE2\x88\x93" || t == "\xE2\x86\x92" || t == "\xE2\x87\x92" || t == "\xE2\x87\x94" ||
          t == "\xE2\x88\x88" || t == "\xE2\x88\x89" || t == "\xE2\x8A\x82" || t == "\xE2\x8A\x86" ||
-         t == "\xE2\x88\xAA" || t == "\xE2\x88\xA9" || t == "\xE2\x86\xA6";
+         t == "\xE2\x88\xAA" || t == "\xE2\x88\xA9" || t == "\xE2\x86\xA6" || t == "\xC2\xB7" ||
+         t == "\xE2\x8B\x85";
 }
 
 bool is_word_wchar(wchar_t c) {
@@ -430,8 +474,7 @@ RichMarkdownView::measure_math(HDC hdc, const core::MathNode& node, int font_px,
     box->font = get_math_font(font_px, node.style);
     box->text = win32::utf8_to_wide(node.text);
     HGDIOBJ old = SelectObject(hdc, box->font);
-    TEXTMETRICW tm{};
-    GetTextMetricsW(hdc, &tm);
+    const InkExtents ink = measure_ink(hdc, box->text, font_px);
     SIZE sz{};
     if (!box->text.empty()) {
       GetTextExtentPoint32W(hdc, box->text.c_str(), static_cast<int>(box->text.size()), &sz);
@@ -441,9 +484,10 @@ RichMarkdownView::measure_math(HDC hdc, const core::MathNode& node, int font_px,
     const int italic_extra =
         (node.style == core::MathStyle::Italic) ? std::max(1, font_px / 10) : 0;
     box->pad_left = op_pad;
-    box->w = sz.cx + op_pad * 2 + italic_extra;
-    box->ascent = tm.tmAscent;
-    box->descent = tm.tmDescent;
+    const int punct_pad = (node.text == "," || node.text == ";") ? em(font_px, 0.17) : 0;
+    box->w = sz.cx + op_pad * 2 + italic_extra + punct_pad;
+    box->ascent = ink.ascent;
+    box->descent = ink.descent;
     break;
   }
   case core::MathNodeKind::Space: {
@@ -454,8 +498,9 @@ RichMarkdownView::measure_math(HDC hdc, const core::MathNode& node, int font_px,
   }
   case core::MathNodeKind::Row: {
     int cur_x = 0;
-    int max_asc = static_cast<int>(std::llround(font_px * 0.65));
-    int max_desc = static_cast<int>(std::llround(font_px * 0.20));
+    // Only the outermost row reserves a full text line; nested rows stay tight to their glyphs.
+    int max_asc = depth == 0 ? em(font_px, 0.72) : 0;
+    int max_desc = depth == 0 ? em(font_px, 0.22) : 0;
     for (const auto& ch : node.children) {
       auto cb = measure_math(hdc, ch, font_px, display_mode, depth + 1);
       if (cb->w == 0 && cb->children.empty() && cb->text.empty())
@@ -480,7 +525,7 @@ RichMarkdownView::measure_math(HDC hdc, const core::MathNode& node, int font_px,
                    ? measure_math(hdc, node.children[1], sub_px, false, depth + 1)
                    : std::make_shared<MathBox>();
     const int hpad = std::max(3, font_px / 5);
-    const int vgap = std::max(2, font_px / 6);
+    const int vgap = std::max(3, em(font_px, 0.22));
     const int inner_w = std::max(num->w, den->w);
     box->w = inner_w + hpad * 2;
 
@@ -512,7 +557,7 @@ RichMarkdownView::measure_math(HDC hdc, const core::MathNode& node, int font_px,
     box->radical_w = hook_w;
     box->pad_left = idx_extra;
     box->w = idx_extra + hook_w + rad->w + right_pad;
-    box->ascent = rad->ascent + top_pad;
+    box->ascent = std::max(rad->ascent, em(font_px, 0.60)) + top_pad;
     box->descent = std::max(rad->descent, 2);
 
     box->children.push_back({rad, idx_extra + hook_w, 0});
@@ -538,24 +583,39 @@ RichMarkdownView::measure_math(HDC hdc, const core::MathNode& node, int font_px,
       sup = measure_math(hdc, node.children[2], scr_px, false, depth + 1);
     }
 
+    // Scripts on a plain symbol sit at fixed offsets; on taller bases they follow its corners.
+    const bool plain_base = base->kind == core::MathNodeKind::Text;
+    int sup_shift = 0;
+    int sub_shift = 0;
+    if (sup) {
+      sup_shift = std::max({em(font_px, 0.40), sup->descent + em(font_px, 0.12),
+                            plain_base ? 0 : base->ascent - em(font_px, 0.28)});
+    }
+    if (sub) {
+      sub_shift = std::max({em(font_px, 0.20), sub->ascent - em(font_px, 0.36),
+                            plain_base ? 0 : base->descent + em(font_px, 0.06)});
+    }
+    if (sup && sub) {
+      const int min_gap = std::max(1, em(font_px, 0.12));
+      sub_shift = std::max(sub_shift, min_gap + sub->ascent + sup->descent - sup_shift);
+    }
+
     int max_asc = base->ascent;
     int max_desc = base->descent;
     int extra_w = 0;
 
     box->children.push_back({base, 0, 0});
     if (sub) {
-      const int sub_dy = std::max(font_px / 4, base->descent + sub->ascent / 2);
-      box->children.push_back({sub, base->w, sub_dy});
-      max_desc = std::max(max_desc, sub_dy + sub->descent);
+      box->children.push_back({sub, base->w, sub_shift});
+      max_desc = std::max(max_desc, sub_shift + sub->descent);
       extra_w = std::max(extra_w, sub->w);
     }
     if (sup) {
-      const int sup_dy = -std::max(font_px * 2 / 5, base->ascent * 55 / 100);
-      box->children.push_back({sup, base->w + 1, sup_dy});
-      max_asc = std::max(max_asc, -sup_dy + sup->ascent);
+      box->children.push_back({sup, base->w + 1, -sup_shift});
+      max_asc = std::max(max_asc, sup_shift + sup->ascent);
       extra_w = std::max(extra_w, sup->w + 1);
     }
-    box->w = base->w + extra_w;
+    box->w = base->w + extra_w + std::max(1, em(font_px, 0.06));
     box->ascent = max_asc;
     box->descent = max_desc;
     break;
@@ -568,8 +628,7 @@ RichMarkdownView::measure_math(HDC hdc, const core::MathNode& node, int font_px,
     box->font = get_math_font(op_px, core::MathStyle::Normal);
     box->text = win32::utf8_to_wide(node.text);
     HGDIOBJ old = SelectObject(hdc, box->font);
-    TEXTMETRICW tm{};
-    GetTextMetricsW(hdc, &tm);
+    const InkExtents ink = measure_ink(hdc, box->text, op_px);
     SIZE sz{};
     GetTextExtentPoint32W(hdc, box->text.c_str(), static_cast<int>(box->text.size()), &sz);
     SelectObject(hdc, old);
@@ -591,34 +650,34 @@ RichMarkdownView::measure_math(HDC hdc, const core::MathNode& node, int font_px,
       const int col_w = std::max({static_cast<int>(sz.cx), lo ? lo->w : 0, hi ? hi->w : 0});
       box->w = col_w + pad * 2;
       box->pad_left = (box->w - sz.cx) / 2;
-      int asc = tm.tmAscent;
-      int desc = tm.tmDescent;
+      int asc = ink.ascent;
+      int desc = ink.descent;
       if (hi) {
-        const int hi_dy = -(tm.tmAscent + 2 + hi->descent);
+        const int hi_dy = -(ink.ascent + 2 + hi->descent);
         box->children.push_back({hi, (box->w - hi->w) / 2, hi_dy});
-        asc = tm.tmAscent + 2 + hi->height();
+        asc = ink.ascent + 2 + hi->height();
       }
       if (lo) {
-        const int lo_dy = tm.tmDescent + 2 + lo->ascent;
+        const int lo_dy = ink.descent + 2 + lo->ascent;
         box->children.push_back({lo, (box->w - lo->w) / 2, lo_dy});
-        desc = tm.tmDescent + 2 + lo->height();
+        desc = ink.descent + 2 + lo->height();
       }
       box->ascent = asc;
       box->descent = desc;
     } else {
       box->pad_left = pad / 2;
-      int asc = tm.tmAscent;
-      int desc = tm.tmDescent;
+      int asc = ink.ascent;
+      int desc = ink.descent;
       int lim_w = 0;
       const int lim_x = box->pad_left + sz.cx + 1;
       if (hi) {
-        const int hi_dy = -(tm.tmAscent * 55 / 100);
+        const int hi_dy = -(ink.ascent * 55 / 100);
         box->children.push_back({hi, lim_x, hi_dy});
         asc = std::max(asc, -hi_dy + hi->ascent);
         lim_w = std::max(lim_w, hi->w);
       }
       if (lo) {
-        const int lo_dy = tm.tmDescent + lo->ascent / 2;
+        const int lo_dy = ink.descent + lo->ascent / 2;
         box->children.push_back({lo, lim_x, lo_dy});
         desc = std::max(desc, lo_dy + lo->descent);
         lim_w = std::max(lim_w, lo->w);
@@ -634,7 +693,7 @@ RichMarkdownView::measure_math(HDC hdc, const core::MathNode& node, int font_px,
     auto inner = !node.children.empty()
                      ? measure_math(hdc, node.children[0], font_px, display_mode, depth + 1)
                      : std::make_shared<MathBox>();
-    const int extra = std::max(4, font_px / 3);
+    const int extra = std::max(5, em(font_px, 0.34));
     box->w = std::max(inner->w, font_px / 2);
     const int ix = (box->w - inner->w) / 2;
     box->children.push_back({inner, ix, 0});
@@ -657,8 +716,8 @@ RichMarkdownView::measure_math(HDC hdc, const core::MathNode& node, int font_px,
     box->left_delim_w = node.left_delim.empty() ? 0 : dw;
     box->right_delim_w = node.right_delim.empty() ? 0 : dw;
     box->w = box->left_delim_w + inner->w + box->right_delim_w;
-    box->ascent = inner->ascent + 2;
-    box->descent = inner->descent + 2;
+    box->ascent = std::max(inner->ascent, em(font_px, 0.70)) + 2;
+    box->descent = std::max(inner->descent, em(font_px, 0.20)) + 2;
     box->children.push_back({inner, box->left_delim_w, 0});
     break;
   }
@@ -735,12 +794,7 @@ void RichMarkdownView::draw_math(HDC hdc, const MathBox& box, int x, int baselin
   switch (box.kind) {
   case core::MathNodeKind::Text: {
     if (!box.text.empty() && box.font) {
-      HGDIOBJ old = SelectObject(hdc, box.font);
-      SetTextColor(hdc, color);
-      SetBkMode(hdc, TRANSPARENT);
-      ExtTextOutW(hdc, x + box.pad_left, baseline_y - box.ascent, 0, nullptr, box.text.c_str(),
-                  static_cast<UINT>(box.text.size()), nullptr);
-      SelectObject(hdc, old);
+      draw_math_text(hdc, box.font, box.text, x + box.pad_left, baseline_y, color);
     }
     break;
   }
@@ -793,14 +847,7 @@ void RichMarkdownView::draw_math(HDC hdc, const MathBox& box, int x, int baselin
   }
   case core::MathNodeKind::BigOp: {
     if (!box.text.empty() && box.font) {
-      HGDIOBJ old = SelectObject(hdc, box.font);
-      TEXTMETRICW tm{};
-      GetTextMetricsW(hdc, &tm);
-      SetTextColor(hdc, color);
-      SetBkMode(hdc, TRANSPARENT);
-      ExtTextOutW(hdc, x + box.pad_left, baseline_y - tm.tmAscent, 0, nullptr, box.text.c_str(),
-                  static_cast<UINT>(box.text.size()), nullptr);
-      SelectObject(hdc, old);
+      draw_math_text(hdc, box.font, box.text, x + box.pad_left, baseline_y, color);
     }
     for (const auto& ch : box.children) {
       draw_math(hdc, *ch.box, x + ch.dx, baseline_y + ch.dy, color);
@@ -814,34 +861,41 @@ void RichMarkdownView::draw_math(HDC hdc, const MathBox& box, int x, int baselin
     Gdiplus::Graphics g(hdc);
     g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
     Gdiplus::Pen pen(to_gp(color), std::max(1.0f, static_cast<float>(box.font_px) * 0.075f));
-    const float x0 = static_cast<float>(x + 1);
-    const float x1 = static_cast<float>(x + box.w - 1);
+    const float u = std::max(1.0f, static_cast<float>(box.font_px) / 16.0f);
+    float x0 = static_cast<float>(x + 1);
+    float x1 = static_cast<float>(x + box.w - 1);
     const float cx = (x0 + x1) * 0.5f;
-    const float top_y = static_cast<float>(baseline_y - box.ascent + 2);
+    const float top_y = static_cast<float>(baseline_y - box.ascent) + u;
+    if ((box.accent_kind == "hat" || box.accent_kind == "tilde") && x1 - x0 < 18.0f * u) {
+      // Over a single letter: fixed width, nudged right to follow the italic slant.
+      x0 = cx - 3.2f * u;
+      x1 = cx + 4.8f * u;
+    }
     if (box.accent_kind == "bar") {
-      g.DrawLine(&pen, x0, top_y + 1.0f, x1, top_y + 1.0f);
+      g.DrawLine(&pen, x0, top_y + u, x1, top_y + u);
     } else if (box.accent_kind == "underline") {
       const float bot_y = static_cast<float>(baseline_y + box.descent - 2);
       g.DrawLine(&pen, x0, bot_y, x1, bot_y);
     } else if (box.accent_kind == "hat") {
-      Gdiplus::PointF pts[3] = {{x0, top_y + 3.5f}, {cx, top_y}, {x1, top_y + 3.5f}};
+      const Gdiplus::PointF pts[3] = {
+          {x0, top_y + 2.8f * u}, {(x0 + x1) * 0.5f, top_y}, {x1, top_y + 2.8f * u}};
       g.DrawLines(&pen, pts, 3);
     } else if (box.accent_kind == "vec") {
-      const float y = top_y + 2.0f;
+      const float y = top_y + 1.8f * u;
       g.DrawLine(&pen, x0, y, x1, y);
-      g.DrawLine(&pen, x1 - 3.0f, y - 2.2f, x1, y);
-      g.DrawLine(&pen, x1 - 3.0f, y + 2.2f, x1, y);
+      g.DrawLine(&pen, x1 - 2.6f * u, y - 1.8f * u, x1, y);
+      g.DrawLine(&pen, x1 - 2.6f * u, y + 1.8f * u, x1, y);
     } else if (box.accent_kind == "tilde") {
-      const float y = top_y + 2.0f;
-      g.DrawBezier(&pen, x0, y + 1.5f, x0 + (x1 - x0) * 0.33f, y - 2.5f, x0 + (x1 - x0) * 0.66f,
-                   y + 3.5f, x1, y - 1.5f);
+      const float y = top_y + 1.2f * u;
+      g.DrawBezier(&pen, x0, y + 1.2f * u, x0 + (x1 - x0) * 0.33f, y - 2.5f * u,
+                   x0 + (x1 - x0) * 0.66f, y + 3.5f * u, x1, y - 0.8f * u);
     } else if (box.accent_kind == "dot") {
       Gdiplus::SolidBrush br(to_gp(color));
-      g.FillEllipse(&br, cx - 1.2f, top_y, 2.4f, 2.4f);
+      g.FillEllipse(&br, cx - 0.4f * u, top_y, 2.2f * u, 2.2f * u);
     } else if (box.accent_kind == "ddot") {
       Gdiplus::SolidBrush br(to_gp(color));
-      g.FillEllipse(&br, cx - 3.2f, top_y, 2.2f, 2.2f);
-      g.FillEllipse(&br, cx + 1.0f, top_y, 2.2f, 2.2f);
+      g.FillEllipse(&br, cx - 2.4f * u, top_y, 2.2f * u, 2.2f * u);
+      g.FillEllipse(&br, cx + 1.6f * u, top_y, 2.2f * u, 2.2f * u);
     }
     break;
   }
