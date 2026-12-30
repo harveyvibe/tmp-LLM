@@ -1252,8 +1252,12 @@ void RichMarkdownView::relayout(bool stick_bottom) {
         fi.color = colors_.foreground;
         fi.math = mbox;
         fi.w = mbox->w + 4;
-        fi.h = mbox->height();
-        fi.baseline = mbox->ascent;
+        // Reserve a full text line so a formula on its own lines up with text in nearby cells.
+        int text_asc = 0;
+        int text_h = 0;
+        (void)measure_text(base_font, L"Ay", text_asc, text_h);
+        fi.baseline = std::max(mbox->ascent, text_asc);
+        fi.h = fi.baseline + std::max(mbox->descent, text_h - text_asc);
         items.push_back(std::move(fi));
         break;
       }
