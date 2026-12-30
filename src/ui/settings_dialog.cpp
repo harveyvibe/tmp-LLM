@@ -1,6 +1,5 @@
 #include "ui/settings_dialog.hpp"
 
-#include "core/prompt.hpp"
 #include "core/utf8.hpp"
 
 #include "win32/antigravity_provider.hpp"
@@ -200,15 +199,11 @@ core::Backend selected_backend(const SettingsState& st) {
     return core::Backend::Ollama;
   if (idx == 2)
     return core::Backend::OpenAI;
-  if (idx == 3)
-    return core::Backend::DeepSeekWeb;
   return core::Backend::Antigravity;
 }
 
 void stash_active_backend_fields(SettingsState& st) {
   switch (st.active_backend) {
-  case core::Backend::DeepSeekWeb:
-    break;
   case core::Backend::Antigravity:
     st.draft.antigravity_model = get_text(st.model_combo);
     break;
@@ -243,10 +238,6 @@ void show_backend_model(SettingsState& st) {
     current_model = st.draft.antigravity_model;
     current_url = st.draft.ollama_base_url;
     set_text(st.base_url_label, "Server URL (not used by Antigravity CLI):");
-  } else if (b == core::Backend::DeepSeekWeb) {
-    current_url = core::kDeepSeekChatUrl;
-    current_model = "Choose Expert mode in DeepSeek Chat for harder questions";
-    set_text(st.base_url_label, "Opens in your default browser (no API key):");
   } else if (b == core::Backend::Ollama) {
     current_model = st.draft.model.value_or("");
     current_url = st.draft.ollama_base_url;
@@ -260,16 +251,7 @@ void show_backend_model(SettingsState& st) {
   set_text(st.base_url, current_url);
   set_text(st.model_combo, current_model);
 
-  const bool web = b == core::Backend::DeepSeekWeb;
-  const BOOL enable_url = b == core::Backend::Ollama || b == core::Backend::OpenAI;
-  EnableWindow(st.model_combo, !web);
-  EnableWindow(st.thinking, !web);
-  EnableWindow(st.web_search, !web);
-  set_text(st.openai_api_key_status,
-           web ? "Enter copies your question. Paste it in DeepSeek and send."
-               : (st.has_openai_api_key
-                      ? "Status: API key saved in Windows Credential Manager."
-                      : "Status: No API key saved (optional for local servers)."));
+  const BOOL enable_url = (b != core::Backend::Antigravity) ? TRUE : FALSE;
   EnableWindow(st.base_url, enable_url);
   EnableWindow(st.refresh_models_btn, enable_url);
 
@@ -281,7 +263,7 @@ void show_backend_model(SettingsState& st) {
 
 void refresh_models(SettingsState& st) {
   const core::Backend b = selected_backend(st);
-  if (b == core::Backend::Antigravity || b == core::Backend::DeepSeekWeb) {
+  if (b == core::Backend::Antigravity) {
     show_backend_model(st);
     return;
   }
@@ -462,13 +444,11 @@ LRESULT CALLBACK settings_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     add_ctrl(hwnd, 0, *st, L"STATIC", L"Backend:", 0, 0, 28, 48, 160, 20);
     st->backend = add_ctrl(hwnd, 0, *st, L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWNLIST, 0, 28, 70,
                            482, 140, kBackend);
-    const int initial_backend_idx = (st->draft.backend == core::Backend::Ollama)        ? 1
-                                    : (st->draft.backend == core::Backend::OpenAI)      ? 2
-                                    : (st->draft.backend == core::Backend::DeepSeekWeb) ? 3
-                                                                                        : 0;
+    const int initial_backend_idx = (st->draft.backend == core::Backend::Ollama)   ? 1
+                                    : (st->draft.backend == core::Backend::OpenAI) ? 2
+                                                                                   : 0;
     populate_combo(st->backend,
-                   {L"Antigravity CLI (cloud)", L"Ollama (local)", L"OpenAI-Compatible API",
-                    L"DeepSeek Web (browser account)"},
+                   {L"Antigravity CLI (cloud)", L"Ollama (local)", L"OpenAI-Compatible API"},
                    initial_backend_idx);
 
     st->base_url_label =
@@ -498,7 +478,12 @@ LRESULT CALLBACK settings_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         add_ctrl(hwnd, 0, *st, L"BUTTON", L"Remove", WS_TABSTOP | BS_PUSHBUTTON, 0, 422, 246, 88,
                  26, kRemoveOpenAiApiKey);
     st->openai_api_key_status =
-        add_ctrl(hwnd, 0, *st, L"STATIC", L"", 0, 0, 28, 277, 482, 20, kOpenAiApiKeyStatus);
+        add_ctrl(hwnd, 0, *st, L"STATIC",
+                 st->has_openai_api_key ? L"Status: API key saved in Windows Credential Manager."
+                                        : L"Status: No API key saved (optional for local servers).",
+                 0, 0, 28, 277, 482, 20, kOpenAiApiKeyStatus);
+
+    show_backend_model(*st);
 
     st->thinking = add_ctrl(hwnd, 0, *st, L"BUTTON", L"Enable model thinking (reasoning mode)",
                             WS_TABSTOP | BS_AUTOCHECKBOX, 0, 28, 308, 420, 24, kThinking);
@@ -670,7 +655,6 @@ LRESULT CALLBACK settings_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     add_ctrl(hwnd, -1, *st, L"BUTTON", L"Cancel", WS_TABSTOP | BS_PUSHBUTTON, 0, 446, 462, 84, 28,
              kCancel);
 
-    show_backend_model(*st);
     show_page(*st, 0);
     if (st->theme)
       apply_window_dwm_style(hwnd, st->theme->is_dark);

@@ -56,7 +56,6 @@ enum PlusMenuId : UINT {
   kPlusCaptureScreen = 3003,
   kPlusCaptureRegion = 3004,
   kPlusQuit = 3005,
-  kPlusDeepSeekLink = 3006,
 };
 
 struct TurnDonePayload {
@@ -697,8 +696,6 @@ PopupWindow::HoverTarget PopupWindow::hit_test_chrome(int x, int y) const {
 void PopupWindow::update_assistant_label() {
   if (settings_.config.backend == core::Backend::Antigravity) {
     response_view_.set_assistant_label("Google Antigravity \xC2\xB7 Assistant");
-  } else if (settings_.config.backend == core::Backend::DeepSeekWeb) {
-    response_view_.set_assistant_label("DeepSeek Web");
   } else {
     response_view_.set_assistant_label("Ollama \xC2\xB7 Assistant");
   }
@@ -876,42 +873,9 @@ void PopupWindow::cancel_active_turn() {
   update_action_buttons();
 }
 
-void PopupWindow::open_deepseek(const core::PromptIntent& intent, bool direct_link) {
-  core::PromptRequest req;
-  req.intent = intent;
-  if (selection_)
-    req.selected_text = selection_->text;
-  req.has_image = pending_image_.has_value();
-  const auto prompt = core::build_deepseek_web_prompt(
-      std::move(req), !conversation_.attachments().infos().empty(), direct_link);
-  if (!prompt) {
-    response_view_.set_plain_status(prompt.error(), theme_.error_text, theme_);
-    return;
-  }
-
-  // Keep a paste fallback if the website ignores the link or asks for sign-in.
-  if (auto copied = win32::write_clipboard_text(prompt.value().text, hwnd_); !copied) {
-    response_view_.set_plain_status(copied.error(), theme_.error_text, theme_);
-    return;
-  }
-  const auto url = win32::utf8_to_wide(prompt.value().url);
-  const auto result = ShellExecuteW(hwnd_, L"open", url.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
-  if (reinterpret_cast<INT_PTR>(result) <= 32) {
-    response_view_.set_plain_status(
-        "Question copied. Open https://chat.deepseek.com/ and paste it.", theme_.error_text,
-        theme_);
-    return;
-  }
-  ShowWindow(hwnd_, SW_HIDE);
-}
-
 void PopupWindow::submit_prompt(const core::PromptIntent& intent) {
   if (generating_) {
     cancel_active_turn();
-    return;
-  }
-  if (settings_.config.backend == core::Backend::DeepSeekWeb) {
-    open_deepseek(intent, false);
     return;
   }
   if (!settings_.effective_model.has_value()) {
@@ -1241,18 +1205,11 @@ void PopupWindow::show_plus_menu() {
   HMENU menu = CreatePopupMenu();
   if (!menu)
     return;
-  if (settings_.config.backend == core::Backend::DeepSeekWeb) {
-    const bool allowed = !selection_ && !pending_image_ && prompt_has_text_ &&
-                         conversation_.attachments().infos().empty();
-    AppendMenuW(menu, MF_STRING | (allowed ? MF_ENABLED : MF_GRAYED), kPlusDeepSeekLink,
-                L"Send via URL (question visible in browser history)");
-  } else {
-    AppendMenuW(menu, MF_STRING, kPlusAttachFile, L"Add file...");
-    AppendMenuW(menu, MF_STRING, kPlusAttachWindow, L"Add window...");
-    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(menu, MF_STRING, kPlusCaptureScreen, L"Capture screen");
-    AppendMenuW(menu, MF_STRING, kPlusCaptureRegion, L"Capture region");
-  }
+  AppendMenuW(menu, MF_STRING, kPlusAttachFile, L"Add file...");
+  AppendMenuW(menu, MF_STRING, kPlusAttachWindow, L"Add window...");
+  AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+  AppendMenuW(menu, MF_STRING, kPlusCaptureScreen, L"Capture screen");
+  AppendMenuW(menu, MF_STRING, kPlusCaptureRegion, L"Capture region");
   AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
   AppendMenuW(menu, MF_STRING, kPlusQuit, L"Quit TempLLM\tCtrl+Q");
 
@@ -1263,9 +1220,6 @@ void PopupWindow::show_plus_menu() {
   DestroyMenu(menu);
 
   switch (cmd) {
-  case kPlusDeepSeekLink:
-    open_deepseek(core::IntentCustom{get_edit_utf8(prompt_edit_)}, true);
-    break;
   case kPlusAttachFile:
     attach_file_dialog();
     break;
@@ -1291,11 +1245,6 @@ void PopupWindow::show_plus_menu() {
 }
 
 void PopupWindow::show_model_menu() {
-  if (settings_.config.backend == core::Backend::DeepSeekWeb) {
-    if (callbacks_.on_open_settings)
-      callbacks_.on_open_settings();
-    return;
-  }
   std::vector<std::string> models;
   if (settings_.config.backend == core::Backend::Antigravity) {
     win32::AntigravityProvider prov{win32::AntigravityOptions{}};
@@ -1434,10 +1383,7 @@ LRESULT CALLBACK PopupWindow::input_subclass_proc(HWND hwnd, UINT msg, WPARAM wp
         SetTextColor(hdc, self->theme_.muted_text);
         SetBkMode(hdc, TRANSPARENT);
         rc.left += 2;
-        const auto* hint = self->settings_.config.backend == core::Backend::DeepSeekWeb
-                               ? L"Enter copies your question. Paste in DeepSeek."
-                               : L"Ask anything...";
-        DrawTextW(hdc, hint, -1, &rc, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+        DrawTextW(hdc, L"Ask anything...", -1, &rc, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
         SelectObject(hdc, old);
         ReleaseDC(hwnd, hdc);
       }
