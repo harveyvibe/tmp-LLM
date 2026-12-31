@@ -34,6 +34,8 @@ public:
   void move(int x, int y, int width, int height);
   void apply_theme(const ResolvedTheme& theme);
   void set_assistant_label(std::string_view label);
+  void begin_turn(std::string prompt, const ResolvedTheme& theme);
+  [[nodiscard]] std::wstring_view plain_text() const noexcept { return plain_text_; }
   void set_markdown(std::string_view markdown, const std::vector<core::Source>& sources,
                     const ResolvedTheme& theme, ReplyImages images = {});
   void set_plain_status(std::string_view text, COLORREF color, const ResolvedTheme& theme);
@@ -115,7 +117,17 @@ private:
                                         bool display_mode, int depth);
   void draw_math(HDC hdc, const MathBox& box, int x, int baseline_y, COLORREF color);
 
-  void relayout(bool stick_bottom);
+  struct Turn {
+    std::string prompt;
+    std::string label;
+    std::string markdown;
+    ReplyImages images;
+    std::vector<core::Source> sources;
+    std::string status;
+    COLORREF status_color = 0;
+  };
+  void layout_turn(HDC hdc, const Turn& turn, int& y);
+  void relayout(bool stick_bottom, bool current_only = false);
   void paint(HDC hdc, const RECT& client);
   [[nodiscard]] int max_scroll() const;
   void clamp_scroll();
@@ -132,12 +144,13 @@ private:
   ThemeColors colors_;
 
   std::string assistant_label_;
-  std::string last_markdown_;
-  ReplyImages images_;
-  std::vector<core::Source> last_sources_;
-  bool plain_status_mode_ = false;
-  std::string plain_status_text_;
-  COLORREF plain_status_color_ = RGB(148, 148, 160);
+  std::vector<Turn> history_;
+  Turn current_;
+  // Layout before the streaming reply, rebuilt on width or font changes.
+  struct LayoutPrefix {
+    std::size_t cards, lines, chars;
+    int y;
+  } prefix_{};
 
   // Fonts owned by this view
   HFONT body_font_ = nullptr;

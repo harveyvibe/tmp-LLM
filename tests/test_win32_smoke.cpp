@@ -478,6 +478,46 @@ TEST_CASE("win32 OpenAiProvider loopback SSE, JSON fallback, and Bearer auth int
   CHECK(json_reply.value().content == "Non-stream OK");
 }
 
+TEST_CASE("Chat keeps previous turns while preparing and streaming a follow-up") {
+  HWND parent = CreateWindowExW(0, L"STATIC", L"", WS_POPUP, 0, 0, 640, 480, nullptr, nullptr,
+                                GetModuleHandleW(nullptr), nullptr);
+  REQUIRE(parent != nullptr);
+  {
+    const templlm::ui::ResolvedTheme theme;
+    templlm::ui::RichMarkdownView view;
+    REQUIRE(view.create(parent, 1, 0, 0, 640, 100));
+    view.set_assistant_label("Assistant");
+    view.begin_turn("**first**\nquestion", theme);
+    CHECK(view.plain_text().starts_with(L"You\n**first**\nquestion\n"));
+    view.set_markdown("First answer", {}, theme);
+    const int first = view.content_height();
+    REQUIRE(first > 0);
+    view.begin_turn("Follow-up", theme);
+    CHECK(view.plain_text().find(L"First answer\nYou\nFollow-up") != std::wstring_view::npos);
+    CHECK(view.content_height() > first);
+    view.set_markdown("Second", {}, theme);
+    CHECK(view.content_height() > first);
+    const int partial = view.content_height();
+    view.set_markdown("Second answer", {}, theme);
+    CHECK(view.content_height() == partial);
+    const std::wstring transcript(view.plain_text());
+    CHECK(transcript == L"You\n**first**\nquestion\nAssistant\nFirst "
+                        L"answer\nYou\nFollow-up\nAssistant\nSecond answer\n");
+    view.move(0, 0, 520, 100);
+    CHECK(view.plain_text() == transcript);
+    view.begin_turn("Third question", theme);
+    view.set_plain_status("Stopped", theme.error_text, theme);
+    CHECK(view.plain_text().starts_with(transcript));
+    CHECK(view.plain_text().ends_with(L"Third question\nStopped\n"));
+    view.clear();
+    CHECK(view.plain_text().empty());
+    CHECK(view.content_height() == 0);
+    view.begin_turn("New session", theme);
+    CHECK(view.plain_text().find(L"First answer") == std::wstring_view::npos);
+  }
+  DestroyWindow(parent);
+}
+
 TEST_CASE("Inline math keeps the line height of the surrounding text") {
   HWND parent = CreateWindowExW(0, L"STATIC", L"", WS_POPUP, 0, 0, 640, 480, nullptr, nullptr,
                                 GetModuleHandleW(nullptr), nullptr);

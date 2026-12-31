@@ -125,7 +125,7 @@ private:
   std::optional<win32::CapturedImage> pending_image_;
   std::string pending_image_label_;
   std::string current_stream_text_;
-  std::string last_completed_reply_;
+  bool pending_selection_ = false;
   std::string context_text_;
   std::string status_text_;
   std::vector<core::Source> last_sources_;

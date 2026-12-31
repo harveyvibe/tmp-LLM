@@ -770,6 +770,8 @@ void PopupWindow::start_new_conversation() {
   }
   conversation_.reset(next_conversation_id_++);
   win32::clear_replacement_target();
+  selection_.reset();
+  pending_selection_ = false;
   current_stream_text_.clear();
   last_sources_.clear();
   pending_image_.reset();
@@ -787,8 +789,10 @@ void PopupWindow::open_with_selection(const std::optional<win32::CapturedSelecti
                                       std::optional<core::QuickAction> auto_action) {
   if (!hwnd_)
     return;
-  start_new_conversation();
-  selection_ = selection;
+  if (selection) {
+    selection_ = selection;
+    pending_selection_ = true;
+  }
   drag_override_ = false;
 
   if (selection.has_value()) {
@@ -815,7 +819,7 @@ void PopupWindow::open_with_selection(const std::optional<win32::CapturedSelecti
   SetForegroundWindow(hwnd_);
   SetFocus(prompt_edit_);
 
-  if (auto_action.has_value() && selection_.has_value()) {
+  if (auto_action && selection && !generating_) {
     submit_prompt(core::IntentQuickAction{*auto_action});
   }
 }
@@ -855,9 +859,9 @@ void PopupWindow::attach_image(win32::CapturedImage image, const std::string& la
 }
 
 void PopupWindow::hide_and_cancel() {
-  cancel_active_turn();
   if (hwnd_)
     ShowWindow(hwnd_, SW_HIDE);
+  start_new_conversation();
 }
 
 void PopupWindow::show_notice(const std::string& message) {
@@ -879,8 +883,7 @@ void PopupWindow::submit_prompt(const core::PromptIntent& intent) {
     return;
   }
   if (!settings_.effective_model.has_value()) {
-    response_view_.set_plain_status("No model selected. Open Settings to choose one.",
-                                    theme_.error_text, theme_);
+    set_status("No model selected. Open Settings to choose one.");
     return;
   }
 
@@ -898,7 +901,17 @@ void PopupWindow::submit_prompt(const core::PromptIntent& intent) {
   core::Result<std::vector<core::ChatMessage>> begin_res =
       core::Result<std::vector<core::ChatMessage>>::err("Invalid turn state.");
 
-  if (is_initial) {
+  std::string prompt;
+  if (const auto* c = std::get_if<core::IntentCustom>(&intent)) {
+    prompt = c->instruction;
+  } else if (const auto* r = std::get_if<core::IntentResearch>(&intent)) {
+    prompt = "Research and cite sources: " + r->instruction;
+  } else if (const auto* qa = std::get_if<core::IntentQuickAction>(&intent)) {
+    prompt = (qa->action == core::QuickAction::Explain)     ? "Explain this clearly."
+             : (qa->action == core::QuickAction::Summarize) ? "Summarize concisely."
+                                                            : "Refine for clarity and polish.";
+  }
+  if (is_initial || pending_selection_) {
     core::PromptRequest req;
     if (selection_.has_value())
       req.selected_text = selection_->text;
@@ -909,32 +922,27 @@ void PopupWindow::submit_prompt(const core::PromptIntent& intent) {
     }
     auto built = core::build_prompt(req);
     if (!built) {
-      response_view_.set_plain_status(built.error(), theme_.error_text, theme_);
+      set_status(built.error());
       return;
     }
-    begin_res = conversation_.begin(identity, built.value(), std::nullopt, pending_b64);
+    if (is_initial)
+      begin_res = conversation_.begin(identity, built.value(), std::nullopt, pending_b64);
+    else
+      begin_res =
+          conversation_.begin(identity, std::nullopt, built.value().back().content, pending_b64);
   } else {
-    std::string followup;
-    if (const auto* c = std::get_if<core::IntentCustom>(&intent)) {
-      followup = c->instruction;
-    } else if (const auto* r = std::get_if<core::IntentResearch>(&intent)) {
-      followup = "Research and cite sources: " + r->instruction;
-    } else if (const auto* qa = std::get_if<core::IntentQuickAction>(&intent)) {
-      followup = (qa->action == core::QuickAction::Explain)     ? "Explain this clearly."
-                 : (qa->action == core::QuickAction::Summarize) ? "Summarize concisely."
-                                                                : "Refine for clarity and polish.";
-    }
-    begin_res = conversation_.begin(identity, std::nullopt, followup, pending_b64);
+    begin_res = conversation_.begin(identity, std::nullopt, prompt, pending_b64);
   }
 
   if (!begin_res) {
-    response_view_.set_plain_status(begin_res.error(), theme_.error_text, theme_);
+    set_status(begin_res.error());
     return;
   }
 
   current_stream_text_.clear();
   generating_ = true;
-  response_view_.set_plain_status("Preparing request...", theme_.muted_text, theme_);
+  pending_selection_ = false;
+  response_view_.begin_turn(std::move(prompt), theme_);
   set_status("Working...");
   if (!is_quick_action) {
     set_ctrl_utf8(prompt_edit_, "");
@@ -969,7 +977,8 @@ void PopupWindow::submit_prompt(const core::PromptIntent& intent) {
         p->sources = *srcs;
         p->has_sources = true;
       }
-      if (!PostMessageW(target_hwnd, kMsgStatus, 0, reinterpret_cast<LPARAM>(p))) {
+      if (!PostMessageW(target_hwnd, kMsgStatus, static_cast<WPARAM>(identity.conversation_id),
+                        reinterpret_cast<LPARAM>(p))) {
         delete p;
       }
     };
@@ -1046,7 +1055,8 @@ void PopupWindow::submit_prompt(const core::PromptIntent& intent) {
       } else if (ev.kind == core::GenerationEventKind::Reset) {
         embedded_image = false;
         tail.clear();
-        PostMessageW(target_hwnd, kMsgStreamReset, 0, 0);
+        PostMessageW(target_hwnd, kMsgStreamReset, static_cast<WPARAM>(identity.conversation_id),
+                     0);
       } else if (!ev.text.empty()) {
         // Avoid laying out a partial base64 payload on every token.
         if (embedded_image)
@@ -1060,7 +1070,9 @@ void PopupWindow::submit_prompt(const core::PromptIntent& intent) {
         if (tail.size() > 10)
           tail.erase(0, tail.size() - 10);
         auto* str = new std::string(ev.text);
-        if (!PostMessageW(target_hwnd, kMsgStreamDelta, 0, reinterpret_cast<LPARAM>(str))) {
+        if (!PostMessageW(target_hwnd, kMsgStreamDelta,
+                          static_cast<WPARAM>(identity.conversation_id),
+                          reinterpret_cast<LPARAM>(str))) {
           delete str;
         }
       }
@@ -1561,19 +1573,21 @@ LRESULT PopupWindow::handle_message(UINT msg, WPARAM wp, LPARAM lp) {
     break;
   case kMsgStreamDelta: {
     std::unique_ptr<std::string> chunk(reinterpret_cast<std::string*>(lp));
-    if (chunk) {
+    if (chunk && wp == static_cast<WPARAM>(conversation_.id())) {
       current_stream_text_.append(*chunk);
       response_view_.set_markdown(current_stream_text_, last_sources_, theme_);
     }
     return 0;
   }
   case kMsgStreamReset:
+    if (wp != static_cast<WPARAM>(conversation_.id()))
+      return 0;
     current_stream_text_.clear();
     response_view_.set_plain_status("Working with tools...", theme_.muted_text, theme_);
     return 0;
   case kMsgStatus: {
     std::unique_ptr<StatusPayload> st(reinterpret_cast<StatusPayload*>(lp));
-    if (st) {
+    if (st && wp == static_cast<WPARAM>(conversation_.id())) {
       status_text_ = st->text;
       if (st->has_sources) {
         last_sources_ = std::move(st->sources);
@@ -1584,34 +1598,32 @@ LRESULT PopupWindow::handle_message(UINT msg, WPARAM wp, LPARAM lp) {
   }
   case kMsgTurnDone: {
     std::unique_ptr<TurnDonePayload> done(reinterpret_cast<TurnDonePayload*>(lp));
+    if (!done || done->identity.conversation_id != conversation_.id())
+      return 0;
     generating_ = false;
-    if (done) {
-      if (done->success) {
-        (void)conversation_.ground_pending(done->identity, std::move(done->history_without_final),
-                                           done->sources);
-        conversation_.finish(done->identity, done->final_text);
-        has_initial_turn_ = true;
-        last_completed_reply_ = done->final_text;
-        last_sources_ = std::move(done->sources);
-        status_text_.clear();
-        if (!done->images.empty()) {
-          const auto loaded =
-              std::count_if(done->images.begin(), done->images.end(),
-                            [](const auto& entry) { return entry.second != nullptr; });
-          if (loaded == 0)
-            status_text_ = "Không thể hiển thị ảnh.";
-          else if (static_cast<std::size_t>(loaded) != done->images.size())
-            status_text_ = "Một số ảnh không hiển thị được.";
-          else
-            status_text_ = done->generating_image ? "Đã tạo ảnh." : "Đã nhận ảnh.";
-        }
-        response_view_.set_markdown(last_completed_reply_, last_sources_, theme_,
-                                    std::move(done->images));
-      } else {
-        conversation_.finish(done->identity, std::nullopt);
-        response_view_.set_plain_status(done->error_text, theme_.error_text, theme_);
-        status_text_ = "Stopped or failed.";
+    if (done->success) {
+      (void)conversation_.ground_pending(done->identity, std::move(done->history_without_final),
+                                         done->sources);
+      conversation_.finish(done->identity, done->final_text);
+      has_initial_turn_ = true;
+      last_sources_ = std::move(done->sources);
+      status_text_.clear();
+      if (!done->images.empty()) {
+        const auto loaded =
+            std::count_if(done->images.begin(), done->images.end(),
+                          [](const auto& entry) { return entry.second != nullptr; });
+        if (loaded == 0)
+          status_text_ = "Không thể hiển thị ảnh.";
+        else if (static_cast<std::size_t>(loaded) != done->images.size())
+          status_text_ = "Một số ảnh không hiển thị được.";
+        else
+          status_text_ = done->generating_image ? "Đã tạo ảnh." : "Đã nhận ảnh.";
       }
+      response_view_.set_markdown(done->final_text, last_sources_, theme_, std::move(done->images));
+    } else {
+      conversation_.finish(done->identity, std::nullopt);
+      response_view_.set_plain_status(done->error_text, theme_.error_text, theme_);
+      status_text_ = "Stopped or failed.";
     }
     update_action_buttons();
     layout_controls();

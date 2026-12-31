@@ -395,11 +395,9 @@ void RichMarkdownView::set_assistant_label(std::string_view label) {
 }
 
 void RichMarkdownView::clear() {
-  images_.clear();
-  last_markdown_.clear();
-  last_sources_.clear();
-  plain_status_mode_ = false;
-  plain_status_text_.clear();
+  history_.clear();
+  current_ = {};
+  prefix_ = {};
   sel_anchor_ = 0;
   sel_focus_ = 0;
   scroll_y_ = 0;
@@ -411,21 +409,30 @@ void RichMarkdownView::clear() {
     InvalidateRect(hwnd_, nullptr, FALSE);
 }
 
+void RichMarkdownView::begin_turn(std::string prompt, const ResolvedTheme& theme) {
+  if (!current_.prompt.empty())
+    history_.push_back(std::move(current_));
+  current_ = {};
+  current_.prompt = std::move(prompt);
+  current_.label = assistant_label_;
+  prefix_ = {};
+  set_plain_status("Preparing request...", theme.muted_text, theme);
+}
+
 void RichMarkdownView::set_plain_status(std::string_view text, COLORREF color,
                                         const ResolvedTheme& theme) {
   if (!hwnd_)
     return;
   if (body_font_ == nullptr)
     apply_theme(theme);
-  plain_status_mode_ = true;
-  images_.clear();
-  plain_status_text_.assign(text);
-  plain_status_color_ = color;
-  last_markdown_.clear();
-  sel_anchor_ = 0;
-  sel_focus_ = 0;
-  scroll_y_ = 0;
-  relayout(false);
+  const bool follow = !prefix_.y || max_scroll() - scroll_y_ <= 28 * colors_.scale;
+  current_.images.clear();
+  current_.sources.clear();
+  current_.status.assign(text);
+  current_.status_color = color;
+  current_.markdown.clear();
+  sel_anchor_ = sel_focus_ = 0;
+  relayout(follow, true);
   InvalidateRect(hwnd_, nullptr, FALSE);
 }
 
@@ -436,19 +443,13 @@ void RichMarkdownView::set_markdown(std::string_view markdown,
     return;
   if (body_font_ == nullptr)
     apply_theme(theme);
-  if (images.empty() && !plain_status_mode_ && markdown == last_markdown_ &&
-      sources.size() == last_sources_.size()) {
-    return;
-  }
-
   const bool near_bottom = (max_scroll() - scroll_y_) <= static_cast<int>(28 * colors_.scale);
-  plain_status_mode_ = false;
-  last_markdown_.assign(markdown);
-  images_ = std::move(images);
-  last_sources_ = sources;
-  sel_anchor_ = 0;
-  sel_focus_ = 0;
-  relayout(near_bottom);
+  current_.status.clear();
+  current_.markdown.assign(markdown);
+  current_.images = std::move(images);
+  current_.sources = sources;
+  sel_anchor_ = sel_focus_ = 0;
+  relayout(near_bottom, true);
   InvalidateRect(hwnd_, nullptr, FALSE);
 }
 
@@ -921,32 +922,51 @@ void RichMarkdownView::draw_math(HDC hdc, const MathBox& box, int x, int baselin
   }
 }
 
-void RichMarkdownView::relayout(bool stick_bottom) {
-  cards_.clear();
-  lines_.clear();
-  plain_text_.clear();
-  content_height_ = 0;
-
+void RichMarkdownView::relayout(bool stick_bottom, bool current_only) {
   if (!hwnd_ || !body_font_)
     return;
-
   RECT rc{};
   GetClientRect(hwnd_, &rc);
-  const int W = rc.right - rc.left;
-  if (W <= 20)
+  const int width = rc.right - rc.left;
+  if (width <= 20)
     return;
-  layout_width_ = W;
-
   HDC hdc = GetDC(hwnd_);
   if (!hdc)
     return;
 
+  const int pad = static_cast<int>(std::llround(14 * colors_.scale));
+  if (!current_only || !prefix_.y || width != layout_width_) {
+    layout_width_ = width;
+    cards_.clear();
+    lines_.clear();
+    plain_text_.clear();
+    int y = pad;
+    for (const auto& turn : history_) {
+      layout_turn(hdc, turn, y);
+      y += pad;
+    }
+    prefix_ = {cards_.size(), lines_.size(), plain_text_.size(), y};
+  } else {
+    cards_.resize(prefix_.cards);
+    lines_.resize(prefix_.lines);
+    plain_text_.resize(prefix_.chars);
+  }
+  int y = prefix_.y;
+  layout_turn(hdc, current_, y);
+  content_height_ = lines_.empty() && cards_.empty() ? 0 : y + pad;
+  ReleaseDC(hwnd_, hdc);
+  if (stick_bottom)
+    scroll_y_ = max_scroll();
+  else
+    clamp_scroll();
+}
+
+void RichMarkdownView::layout_turn(HDC hdc, const Turn& turn, int& y) {
   const double s = colors_.scale;
   const int pad_x = static_cast<int>(std::llround(20 * s));
   const int scrollbar_reserve = static_cast<int>(std::llround(10 * s));
   const int content_left = pad_x;
-  const int content_w = std::max(80, W - pad_x * 2 - scrollbar_reserve);
-  int y = static_cast<int>(std::llround(14 * s));
+  const int content_w = std::max(80, layout_width_ - pad_x * 2 - scrollbar_reserve);
 
   auto measure_text = [&](HFONT font, std::wstring_view text, int& out_ascent, int& out_h) -> int {
     HGDIOBJ old = SelectObject(hdc, font);
@@ -1220,9 +1240,9 @@ void RichMarkdownView::relayout(bool stick_bottom) {
         break;
       }
       case core::InlineStyle::Image: {
-        const auto found = images_.find(sp.url);
+        const auto found = turn.images.find(sp.url);
         const auto label = sp.text.empty() ? L"Image" : win32::utf8_to_wide(sp.text);
-        if (found != images_.end() && found->second) {
+        if (found != turn.images.end() && found->second) {
           FlowItem item;
           item.image = found->second;
           item.text = L"[" + label + L"]";
@@ -1266,25 +1286,10 @@ void RichMarkdownView::relayout(bool stick_bottom) {
     return items;
   };
 
-  if (plain_status_mode_) {
-    core::InlineSpan sp{core::InlineStyle::Plain, plain_status_text_, {}};
-    auto items = build_flow_from_spans({sp}, body_italic_font_, plain_status_color_, false, true);
-    flow_items(items, content_left, content_w, static_cast<int>(std::llround(6 * s)), L"", 0,
-               nullptr, 0);
-    content_height_ = y + static_cast<int>(std::llround(14 * s));
-    ReleaseDC(hwnd_, hdc);
-    clamp_scroll();
-    return;
-  }
-
-  if (last_markdown_.empty()) {
-    ReleaseDC(hwnd_, hdc);
-    return;
-  }
-
-  // Subtle eyebrow meta label ("Google Antigravity · Assistant") like reference UI
-  if (!assistant_label_.empty()) {
-    const std::wstring wmeta = win32::utf8_to_wide(assistant_label_);
+  auto label = [&](std::string_view text, COLORREF color) {
+    if (text.empty())
+      return;
+    const std::wstring wmeta = win32::utf8_to_wide(text);
     int masc = 0;
     int mh = 0;
     const int mw = measure_text(meta_font_, wmeta, masc, mh);
@@ -1300,16 +1305,46 @@ void RichMarkdownView::relayout(bool stick_bottom) {
     ms.h = mh;
     ms.baseline = masc;
     ms.text = wmeta;
-    ms.color = colors_.muted_text;
+    ms.color = color;
     ms.font = meta_font_;
-    ms.text_start = 0;
-    ms.text_end = 0;
+    ms.text_start = plain_text_.size();
+    plain_text_.append(wmeta);
+    ms.text_end = plain_text_.size();
+    append_plain_sep();
     ml.segments.push_back(std::move(ms));
     lines_.push_back(std::move(ml));
     y += lines_.back().h;
-  }
+  };
 
-  const core::MarkdownDocument doc = core::parse_markdown(last_markdown_, last_sources_);
+  if (!turn.prompt.empty()) {
+    label("You", colors_.accent);
+    // User input is literal text, including Markdown syntax and line breaks.
+    std::string_view remaining = turn.prompt;
+    for (;;) {
+      const auto end = remaining.find('\n');
+      core::InlineSpan span{core::InlineStyle::Plain, std::string(remaining.substr(0, end)), {}};
+      auto items = build_flow_from_spans({span}, body_font_, colors_.foreground, false, false);
+      if (items.empty())
+        plain_text_.push_back(L'\n');
+      flow_items(items, content_left, content_w, static_cast<int>(std::llround(6 * s)), L"", 0,
+                 nullptr, 0);
+      if (end == remaining.npos)
+        break;
+      remaining.remove_prefix(end + 1);
+    }
+    y += static_cast<int>(std::llround(10 * s));
+  }
+  if (!turn.status.empty()) {
+    core::InlineSpan sp{core::InlineStyle::Plain, turn.status, {}};
+    auto items = build_flow_from_spans({sp}, body_italic_font_, turn.status_color, false, true);
+    flow_items(items, content_left, content_w, static_cast<int>(std::llround(6 * s)), L"", 0,
+               nullptr, 0);
+    return;
+  }
+  if (turn.markdown.empty())
+    return;
+  label(turn.prompt.empty() ? assistant_label_ : turn.label, colors_.muted_text);
+  const core::MarkdownDocument doc = core::parse_markdown(turn.markdown, turn.sources);
   const int line_lead = static_cast<int>(std::llround(7 * s));
   const int para_gap = static_cast<int>(std::llround(10 * s));
 
@@ -1580,15 +1615,6 @@ void RichMarkdownView::relayout(bool stick_bottom) {
     flow_items(items, content_left, content_w, line_lead, L"", 0, nullptr, 0);
     y += para_gap;
   }
-
-  content_height_ = y + static_cast<int>(std::llround(14 * s));
-  ReleaseDC(hwnd_, hdc);
-
-  if (stick_bottom) {
-    scroll_y_ = max_scroll();
-  } else {
-    clamp_scroll();
-  }
 }
 
 int RichMarkdownView::max_scroll() const {
@@ -1723,7 +1749,7 @@ std::string RichMarkdownView::hit_test_link(int mx, int my) const {
 
 void RichMarkdownView::copy_selection_to_clipboard(bool copy_all, bool raw_markdown) {
   if (raw_markdown) {
-    const std::string formatted = core::format_reply_for_copy(last_markdown_, last_sources_);
+    const std::string formatted = core::format_reply_for_copy(current_.markdown, current_.sources);
     write_clipboard_wide(hwnd_, win32::utf8_to_wide(formatted));
     return;
   }
@@ -1746,7 +1772,7 @@ void RichMarkdownView::show_context_menu(int screen_x, int screen_y) {
   AppendMenuW(menu, has_sel ? MF_STRING : (MF_STRING | MF_GRAYED), kMenuCopySelection, L"Copy");
   AppendMenuW(menu, !plain_text_.empty() ? MF_STRING : (MF_STRING | MF_GRAYED), kMenuCopyAll,
               L"Copy all text");
-  AppendMenuW(menu, !last_markdown_.empty() ? MF_STRING : (MF_STRING | MF_GRAYED),
+  AppendMenuW(menu, !current_.markdown.empty() ? MF_STRING : (MF_STRING | MF_GRAYED),
               kMenuCopyMarkdown, L"Copy Markdown / LaTeX");
 
   const UINT cmd = static_cast<UINT>(TrackPopupMenu(
