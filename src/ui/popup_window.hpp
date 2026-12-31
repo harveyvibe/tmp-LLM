@@ -26,10 +26,13 @@ namespace templlm::ui {
 class PopupWindow {
 public:
   struct Callbacks {
-    std::function<void()> on_capture_screen;
-    std::function<void()> on_capture_region;
-    std::function<void()> on_attach_window;
-    std::function<void()> on_open_settings;
+    std::function<void(const core::SettingsSnapshot&)> on_settings_changed;
+    std::function<void()> on_new_window;
+    std::function<void(PopupWindow*)> on_activate;
+    std::function<void(PopupWindow*)> on_capture_screen;
+    std::function<void(PopupWindow*)> on_capture_region;
+    std::function<void(PopupWindow*)> on_attach_window;
+    std::function<void(PopupWindow*)> on_open_settings;
     std::function<void()> on_quit;
   };
 
@@ -54,6 +57,8 @@ public:
                     const std::optional<core::ScreenPoint>& anchor_cursor = std::nullopt);
 
   void hide_and_cancel();
+  bool opened() const { return opened_; }
+  bool closed() const { return closed_; }
   void show_notice(const std::string& message);
 
 private:
@@ -75,7 +80,8 @@ private:
   void apply_opacity();
   void restart_backend();
   void stop_warmup();
-  void start_new_conversation();
+  bool opened_ = false;
+  bool closed_ = false;
   void cancel_active_turn();
   void submit_prompt(const core::PromptIntent& intent);
   void attach_file_dialog();
@@ -119,7 +125,6 @@ private:
 
   // Conversation & streaming state
   core::Conversation conversation_;
-  std::uint64_t next_conversation_id_ = 1;
   std::uint64_t next_turn_id_ = 1;
   std::optional<win32::CapturedSelection> selection_;
   std::optional<win32::CapturedImage> pending_image_;
@@ -130,6 +135,7 @@ private:
   std::string status_text_;
   std::vector<core::Source> last_sources_;
   bool generating_ = false;
+  bool backend_restart_pending_ = false;
   bool has_initial_turn_ = false;
   bool drag_override_ = false;
 

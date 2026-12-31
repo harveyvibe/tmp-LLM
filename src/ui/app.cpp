@@ -10,8 +10,11 @@
 #include "win32/selection_capture.hpp"
 #include "win32/window_capture.hpp"
 
+#include <algorithm>
 #include <commctrl.h>
 #include <thread>
+#include <utility>
+#include <vector>
 
 #include "resource.h"
 
@@ -20,6 +23,25 @@ namespace {
 
 constexpr DWORD kQuitDeadlineMs = 3000;
 
+// Keep other chats out of the captured image, including when picking a region.
+template <typename Capture>
+auto capture_without_chats(const std::list<std::unique_ptr<PopupWindow>>& windows,
+                           Capture capture) {
+  std::vector<HWND> visible;
+  for (const auto& window : windows) {
+    if (IsWindowVisible(window->hwnd()))
+      visible.push_back(window->hwnd());
+  }
+  for (HWND hwnd : visible)
+    ShowWindow(hwnd, SW_HIDE);
+  if (!visible.empty())
+    Sleep(80);
+  auto result = capture();
+  for (auto it = visible.rbegin(); it != visible.rend(); ++it)
+    ShowWindow(*it, SW_SHOWNOACTIVATE);
+  return result;
+}
+
 } // namespace
 
 TempLlmApp::TempLlmApp() = default;
@@ -27,7 +49,9 @@ TempLlmApp::TempLlmApp() = default;
 TempLlmApp::~TempLlmApp() {
   hotkeys_.unregister_all();
   tray_.destroy();
-  popup_.reset();
+  // Destroying an active HWND can activate another popup and reorder the list.
+  auto closing = std::move(popups_);
+  closing.clear();
   if (host_hwnd_) {
     DestroyWindow(host_hwnd_);
     host_hwnd_ = nullptr;
@@ -48,15 +72,7 @@ LRESULT CALLBACK TempLlmApp::host_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARA
 
 LRESULT TempLlmApp::handle_host_message(UINT msg, WPARAM wp, LPARAM lp) {
   if (focus_msg_ != 0 && msg == focus_msg_) {
-    if (popup_ && IsWindowVisible(popup_->hwnd())) {
-      ShowWindow(popup_->hwnd(), SW_SHOW);
-      SetWindowPos(popup_->hwnd(), HWND_TOPMOST, 0, 0, 0, 0,
-                   SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
-      BringWindowToTop(popup_->hwnd());
-      SetForegroundWindow(popup_->hwnd());
-    } else {
-      open_popup_capture(std::nullopt);
-    }
+    open_blank_window();
     return 0;
   }
   if (taskbar_created_msg_ != 0 && msg == taskbar_created_msg_) {
@@ -71,23 +87,26 @@ LRESULT TempLlmApp::handle_host_message(UINT msg, WPARAM wp, LPARAM lp) {
   case kTrayCallbackMessage:
     if (lp == WM_RBUTTONUP || lp == WM_CONTEXTMENU) {
       tray_.show_context_menu(win32::is_autostart_enabled());
-    } else if (lp == WM_LBUTTONDBLCLK || lp == WM_LBUTTONUP) {
-      open_popup_capture(std::nullopt);
+    } else if (lp == WM_LBUTTONDBLCLK) {
+      ignore_tray_release_ = true;
+    } else if (lp == WM_LBUTTONUP) {
+      if (!std::exchange(ignore_tray_release_, false))
+        open_popup_capture(std::nullopt);
     }
     return 0;
   case WM_COMMAND:
     switch (LOWORD(wp)) {
     case kTrayOpenPopup:
-      open_popup_capture(std::nullopt);
+      open_blank_window();
       return 0;
     case kTrayCaptureScreen:
-      capture_screen_flow();
+      capture_screen_flow(current_popup());
       return 0;
     case kTrayCaptureRegion:
-      capture_region_flow();
+      capture_region_flow(current_popup());
       return 0;
     case kTraySettings:
-      open_settings();
+      open_settings(current_popup());
       return 0;
     case kTrayToggleAutostart: {
       const bool next = !win32::is_autostart_enabled();
@@ -125,55 +144,122 @@ void TempLlmApp::handle_hotkey(int hotkey_id) {
     open_popup_capture(core::QuickAction::Refine);
     break;
   case win32::kHotkeyCaptureScreen:
-    capture_screen_flow();
+    capture_screen_flow(current_popup());
     break;
   case win32::kHotkeyCaptureRegion:
-    capture_region_flow();
+    capture_region_flow(current_popup());
     break;
   default:
     break;
   }
 }
 
+PopupWindow* TempLlmApp::create_popup() {
+  PopupWindow::Callbacks cbs;
+  cbs.on_activate = [this](PopupWindow* active) {
+    for (auto it = popups_.begin(); it != popups_.end(); ++it) {
+      if (it->get() == active) {
+        popups_.splice(popups_.begin(), popups_, it);
+        break;
+      }
+    }
+  };
+  cbs.on_capture_screen = [this](PopupWindow* popup) { capture_screen_flow(popup); };
+  cbs.on_capture_region = [this](PopupWindow* popup) { capture_region_flow(popup); };
+  cbs.on_attach_window = [this](PopupWindow* popup) { attach_window_flow(popup); };
+  cbs.on_open_settings = [this](PopupWindow* popup) { open_settings(popup); };
+  cbs.on_settings_changed = [this](const core::SettingsSnapshot& updated) {
+    apply_settings(updated);
+  };
+  cbs.on_new_window = [this] { open_blank_window(); };
+  cbs.on_quit = [] { PostQuitMessage(0); };
+  auto window = std::make_unique<PopupWindow>(*store_, std::move(cbs));
+  auto* popup = window.get();
+  if (!popup->create(app_icon_))
+    return nullptr;
+  popups_.push_front(std::move(window));
+  return popup;
+}
+
+PopupWindow* TempLlmApp::current_popup() {
+  for (auto& window : popups_) {
+    if (!window->closed())
+      return window.get();
+  }
+  return create_popup();
+}
+
+PopupWindow* TempLlmApp::new_popup() {
+  // Startup creates one hidden window to warm up the configured backend.
+  if (!popups_.empty() && !popups_.front()->opened() && !popups_.front()->closed())
+    return popups_.front().get();
+  return create_popup();
+}
+
+void TempLlmApp::offset_if_overlapping(PopupWindow* popup) {
+  RECT rc{};
+  GetWindowRect(popup->hwnd(), &rc);
+  MONITORINFO info{};
+  info.cbSize = sizeof(info);
+  if (!GetMonitorInfoW(MonitorFromWindow(popup->hwnd(), MONITOR_DEFAULTTONEAREST), &info))
+    return;
+  const auto& work = info.rcWork;
+  const int step = 32;
+  for (size_t i = 0; i < popups_.size(); ++i) {
+    const bool overlaps = std::any_of(popups_.begin(), popups_.end(), [&](const auto& other) {
+      RECT prev{};
+      return other.get() != popup && IsWindowVisible(other->hwnd()) &&
+             GetWindowRect(other->hwnd(), &prev) && std::abs(prev.left - rc.left) < step &&
+             std::abs(prev.top - rc.top) < step;
+    });
+    if (!overlaps)
+      break;
+    OffsetRect(&rc, rc.right + step <= work.right ? step : work.left - rc.left,
+               rc.bottom + step <= work.bottom ? step : work.top - rc.top);
+    SetWindowPos(popup->hwnd(), nullptr, rc.left, rc.top, 0, 0,
+                 SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+  }
+}
+
+void TempLlmApp::open_blank_window() {
+  if (auto* popup = new_popup()) {
+    popup->open_with_selection(std::nullopt);
+    offset_if_overlapping(popup);
+  }
+}
+
 void TempLlmApp::open_popup_capture(std::optional<core::QuickAction> auto_action) {
   std::optional<win32::CapturedSelection> sel;
-  if (auto target = win32::capture_target(popup_ ? popup_->hwnd() : nullptr)) {
+  if (auto target = win32::capture_target()) {
     auto cap = auto_action.has_value() ? win32::capture_for_action(target.value())
                                        : win32::capture_for_popup(target.value());
     if (cap) {
       sel = std::move(cap.value());
     }
   }
-  if (popup_) {
-    popup_->open_with_selection(sel, auto_action);
+  if (auto* popup = new_popup()) {
+    popup->open_with_selection(sel, auto_action);
+    offset_if_overlapping(popup);
   }
 }
 
-void TempLlmApp::capture_screen_flow() {
-  if (popup_ && IsWindowVisible(popup_->hwnd())) {
-    ShowWindow(popup_->hwnd(), SW_HIDE);
-    Sleep(80);
-  }
-  auto cap = win32::capture_current_monitor();
+void TempLlmApp::capture_screen_flow(PopupWindow* popup) {
+  auto cap = capture_without_chats(popups_, win32::capture_current_monitor);
   if (!cap) {
-    if (popup_)
-      popup_->show_notice(cap.error());
+    if (popup)
+      popup->show_notice(cap.error());
     return;
   }
-  if (popup_) {
-    popup_->attach_image(std::move(cap.value()), "Screen capture");
+  if (popup) {
+    popup->attach_image(std::move(cap.value()), "Screen capture");
   }
 }
 
-void TempLlmApp::capture_region_flow() {
-  if (popup_ && IsWindowVisible(popup_->hwnd())) {
-    ShowWindow(popup_->hwnd(), SW_HIDE);
-    Sleep(80);
-  }
-  auto snap = win32::capture_current_monitor_snapshot();
+void TempLlmApp::capture_region_flow(PopupWindow* popup) {
+  auto snap = capture_without_chats(popups_, win32::capture_current_monitor_snapshot);
   if (!snap) {
-    if (popup_)
-      popup_->show_notice(snap.error());
+    if (popup)
+      popup->show_notice(snap.error());
     return;
   }
   const COLORREF accent = parse_hex_colorref(settings_.config.appearance.accent, RGB(139, 92, 246));
@@ -183,48 +269,56 @@ void TempLlmApp::capture_region_flow() {
   }
   auto cropped = win32::crop_region(snap.value(), *region);
   if (!cropped) {
-    if (popup_)
-      popup_->show_notice(cropped.error());
+    if (popup)
+      popup->show_notice(cropped.error());
     return;
   }
-  if (popup_) {
-    popup_->attach_image(std::move(cropped.value()), "Region capture");
+  if (popup) {
+    popup->attach_image(std::move(cropped.value()), "Region capture");
   }
 }
 
-void TempLlmApp::attach_window_flow() {
-  if (!popup_)
+void TempLlmApp::attach_window_flow(PopupWindow* popup) {
+  if (!popup)
     return;
   const auto theme =
-      resolve_theme(settings_.config.appearance, win32::window_scale_factor(popup_->hwnd()));
-  auto choice = show_window_picker_modal(popup_->hwnd(), theme);
+      resolve_theme(settings_.config.appearance, win32::window_scale_factor(popup->hwnd()));
+  auto choice = show_window_picker_modal(popup->hwnd(), theme);
   if (!choice.has_value())
     return;
   auto cap = win32::capture_context_window(choice->hwnd, choice->process_id);
   if (!cap) {
-    popup_->show_notice(cap.error());
+    popup->show_notice(cap.error());
     return;
   }
-  popup_->attach_image(std::move(cap.value()), choice->title);
+  popup->attach_image(std::move(cap.value()), choice->title);
 }
 
-void TempLlmApp::open_settings() {
-  if (!store_ || !popup_)
+void TempLlmApp::open_settings(PopupWindow* popup) {
+  if (!store_ || !popup)
     return;
-  const HWND owner = IsWindowVisible(popup_->hwnd()) ? popup_->hwnd() : nullptr;
+  const HWND owner = IsWindowVisible(popup->hwnd()) ? popup->hwnd() : nullptr;
   const auto theme =
-      resolve_theme(settings_.config.appearance, win32::window_scale_factor(popup_->hwnd()));
+      resolve_theme(settings_.config.appearance, win32::window_scale_factor(popup->hwnd()));
   show_settings_dialog_modal(owner, *store_, theme, [this](const core::SettingsSnapshot& updated) {
-    settings_ = updated;
-    popup_->apply_settings(updated);
+    apply_settings(updated);
+    // A previous registration may have failed while another app held the shortcut.
     reload_hotkeys();
   });
 }
 
+void TempLlmApp::apply_settings(const core::SettingsSnapshot& updated) {
+  settings_ = updated;
+  for (auto& window : popups_) {
+    if (!window->closed())
+      window->apply_settings(updated);
+  }
+}
+
 void TempLlmApp::reload_hotkeys() {
   auto res = hotkeys_.apply(host_hwnd_, settings_.config.shortcuts);
-  if (res && !res.value().empty() && popup_) {
-    popup_->show_notice(res.value().front());
+  if (res && !res.value().empty() && !popups_.empty()) {
+    popups_.front()->show_notice(res.value().front());
   }
 }
 
@@ -284,31 +378,31 @@ int TempLlmApp::run(HINSTANCE instance, bool start_hidden) {
     app_icon_ = LoadIconW(nullptr, IDI_APPLICATION);
   }
 
-  PopupWindow::Callbacks cbs;
-  cbs.on_capture_screen = [this]() { capture_screen_flow(); };
-  cbs.on_capture_region = [this]() { capture_region_flow(); };
-  cbs.on_attach_window = [this]() { attach_window_flow(); };
-  cbs.on_open_settings = [this]() { open_settings(); };
-  cbs.on_quit = []() { PostQuitMessage(0); };
-
-  popup_ = std::make_unique<PopupWindow>(*store_, std::move(cbs));
-  if (!popup_->create(app_icon_)) {
+  if (!create_popup())
     return 1;
-  }
 
   tray_.create(host_hwnd_, app_icon_);
   reload_hotkeys();
 
   if (!settings_.config.has_completed_onboarding) {
-    open_settings();
+    open_settings(current_popup());
   } else if (!start_hidden) {
     open_popup_capture(std::nullopt);
   }
 
   MSG msg{};
   while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
+    if (msg.message == WM_KEYDOWN && msg.wParam == 'N' && win32::is_key_down(VK_CONTROL) &&
+        !win32::is_key_down(VK_MENU) && !popups_.empty() &&
+        GetAncestor(msg.hwnd, GA_ROOT) == popups_.front()->hwnd()) {
+      if (!(msg.lParam & (1L << 30)))
+        open_blank_window();
+      continue;
+    }
     TranslateMessage(&msg);
     DispatchMessageW(&msg);
+    // A close callback may run inside a modal loop. Release only after dispatch unwinds.
+    popups_.remove_if([](const auto& window) { return window->closed(); });
   }
 
   // Cleaning up waits for network and model threads. If one of them hangs, end the process

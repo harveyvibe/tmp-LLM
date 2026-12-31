@@ -8,12 +8,12 @@
 #include "core/text_edit.hpp"
 #include "core/utf8.hpp"
 #include "core/webpage.hpp"
+#include "ui/settings_dialog.hpp"
 
 #include "win32/capture_input.hpp"
 #include "win32/credentials.hpp"
 #include "win32/ollama_provider.hpp"
 #include "win32/openai_provider.hpp"
-#include "win32/selection_replacement.hpp"
 #include "win32/win_utils.hpp"
 #include "win32/winhttp_client.hpp"
 
@@ -56,6 +56,7 @@ enum PlusMenuId : UINT {
   kPlusCaptureScreen = 3003,
   kPlusCaptureRegion = 3004,
   kPlusQuit = 3005,
+  kPlusNewWindow = 3006,
 };
 
 struct TurnDonePayload {
@@ -174,7 +175,7 @@ PopupWindow::PopupWindow(win32::SettingsStore& store, Callbacks callbacks)
   if (auto snap = store_.snapshot()) {
     settings_ = snap.value();
   }
-  conversation_.reset(next_conversation_id_++);
+  conversation_.reset(1);
 }
 
 PopupWindow::~PopupWindow() {
@@ -234,12 +235,29 @@ void PopupWindow::destroy() {
   stop_warmup();
   antigravity_.reset();
   if (hwnd_) {
+    // Workers post owned payloads. Drain them after joining, before destroying the HWND.
+    MSG msg{};
+    while (PeekMessageW(&msg, hwnd_, kMsgStreamDelta, kMsgTurnDone, PM_REMOVE)) {
+      if (msg.message == kMsgStreamDelta)
+        delete reinterpret_cast<std::string*>(msg.lParam);
+      else if (msg.message == kMsgStatus)
+        delete reinterpret_cast<StatusPayload*>(msg.lParam);
+      else if (msg.message == kMsgTurnDone)
+        delete reinterpret_cast<TurnDonePayload*>(msg.lParam);
+    }
     DestroyWindow(hwnd_);
     hwnd_ = nullptr;
   }
 }
 
 void PopupWindow::apply_settings(const core::SettingsSnapshot& snapshot) {
+  const auto& old = settings_.config;
+  const auto& next = snapshot.config;
+  // Only Antigravity keeps a provider between turns. Each request supplies its own model.
+  if (old.backend != next.backend || (next.backend == core::Backend::Antigravity &&
+                                      (old.antigravity_dir != next.antigravity_dir ||
+                                       old.web_search_enabled != next.web_search_enabled)))
+    backend_restart_pending_ = true;
   settings_ = snapshot;
   if (!hwnd_)
     return;
@@ -262,7 +280,8 @@ void PopupWindow::apply_settings(const core::SettingsSnapshot& snapshot) {
                SWP_NOZORDER | SWP_NOACTIVATE);
   layout_controls();
   InvalidateRect(hwnd_, nullptr, FALSE);
-  restart_backend();
+  if (backend_restart_pending_ && !generating_)
+    restart_backend();
 }
 
 void PopupWindow::stop_warmup() {
@@ -272,7 +291,7 @@ void PopupWindow::stop_warmup() {
 }
 
 void PopupWindow::restart_backend() {
-  cancel_active_turn();
+  backend_restart_pending_ = false;
   stop_warmup();
   antigravity_.reset();
   if (settings_.config.backend != core::Backend::Antigravity)
@@ -763,31 +782,10 @@ void PopupWindow::position_near(const std::optional<core::SelectionBounds>& boun
   }
 }
 
-void PopupWindow::start_new_conversation() {
-  cancel_active_turn();
-  if (antigravity_) {
-    antigravity_->reset_session();
-  }
-  conversation_.reset(next_conversation_id_++);
-  win32::clear_replacement_target();
-  current_stream_text_.clear();
-  last_sources_.clear();
-  pending_image_.reset();
-  pending_image_label_.clear();
-  has_initial_turn_ = false;
-  prompt_has_text_ = false;
-  response_view_.clear();
-  status_text_.clear();
-  set_ctrl_utf8(prompt_edit_, "");
-  update_context_banner();
-  update_action_buttons();
-}
-
 void PopupWindow::open_with_selection(const std::optional<win32::CapturedSelection>& selection,
                                       std::optional<core::QuickAction> auto_action) {
   if (!hwnd_)
     return;
-  start_new_conversation();
   selection_ = selection;
   drag_override_ = false;
 
@@ -845,9 +843,9 @@ void PopupWindow::attach_image(win32::CapturedImage image, const std::string& la
                   win32::monitor_scale_factor(mon));
     ShowWindow(hwnd_, SW_SHOW);
     SetWindowPos(hwnd_, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
-    BringWindowToTop(hwnd_);
-    SetForegroundWindow(hwnd_);
   }
+  BringWindowToTop(hwnd_);
+  SetForegroundWindow(hwnd_);
 
   update_context_banner();
   update_action_buttons();
@@ -855,6 +853,7 @@ void PopupWindow::attach_image(win32::CapturedImage image, const std::string& la
 }
 
 void PopupWindow::hide_and_cancel() {
+  closed_ = true;
   cancel_active_turn();
   if (hwnd_)
     ShowWindow(hwnd_, SW_HIDE);
@@ -1205,6 +1204,8 @@ void PopupWindow::show_plus_menu() {
   HMENU menu = CreatePopupMenu();
   if (!menu)
     return;
+  AppendMenuW(menu, MF_STRING, kPlusNewWindow, L"New window\tCtrl+N");
+  AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
   AppendMenuW(menu, MF_STRING, kPlusAttachFile, L"Add file...");
   AppendMenuW(menu, MF_STRING, kPlusAttachWindow, L"Add window...");
   AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
@@ -1220,20 +1221,24 @@ void PopupWindow::show_plus_menu() {
   DestroyMenu(menu);
 
   switch (cmd) {
+  case kPlusNewWindow:
+    if (callbacks_.on_new_window)
+      callbacks_.on_new_window();
+    break;
   case kPlusAttachFile:
     attach_file_dialog();
     break;
   case kPlusAttachWindow:
     if (callbacks_.on_attach_window)
-      callbacks_.on_attach_window();
+      callbacks_.on_attach_window(this);
     break;
   case kPlusCaptureScreen:
     if (callbacks_.on_capture_screen)
-      callbacks_.on_capture_screen();
+      callbacks_.on_capture_screen(this);
     break;
   case kPlusCaptureRegion:
     if (callbacks_.on_capture_region)
-      callbacks_.on_capture_region();
+      callbacks_.on_capture_region(this);
     break;
   case kPlusQuit:
     if (callbacks_.on_quit)
@@ -1245,6 +1250,8 @@ void PopupWindow::show_plus_menu() {
 }
 
 void PopupWindow::show_model_menu() {
+  if (focus_existing_settings())
+    return;
   std::vector<std::string> models;
   if (settings_.config.backend == core::Backend::Antigravity) {
     win32::AntigravityProvider prov{win32::AntigravityOptions{}};
@@ -1292,7 +1299,10 @@ void PopupWindow::show_model_menu() {
       cfg.model = chosen;
     }
     if (auto updated = store_.update(cfg)) {
-      apply_settings(updated.value());
+      if (callbacks_.on_settings_changed)
+        callbacks_.on_settings_changed(updated.value());
+      else
+        apply_settings(updated.value());
     }
   }
 }
@@ -1348,7 +1358,7 @@ LRESULT CALLBACK PopupWindow::input_subclass_proc(HWND hwnd, UINT msg, WPARAM wp
       return 0;
     }
     if (wp == VK_OEM_COMMA && ctrl && !alt && self && self->callbacks_.on_open_settings) {
-      self->callbacks_.on_open_settings();
+      self->callbacks_.on_open_settings(self);
       return 0;
     }
     if (wp == VK_RETURN && !win32::is_key_down(VK_SHIFT) && self) {
@@ -1410,6 +1420,14 @@ LRESULT CALLBACK PopupWindow::wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp
 
 LRESULT PopupWindow::handle_message(UINT msg, WPARAM wp, LPARAM lp) {
   switch (msg) {
+  case WM_SHOWWINDOW:
+    if (wp)
+      opened_ = true;
+    break;
+  case WM_ACTIVATE:
+    if (LOWORD(wp) != WA_INACTIVE && callbacks_.on_activate)
+      callbacks_.on_activate(this);
+    break;
   case WM_SIZE:
     layout_controls();
     return 0;
@@ -1484,7 +1502,7 @@ LRESULT PopupWindow::handle_message(UINT msg, WPARAM wp, LPARAM lp) {
       return 0;
     case HoverTarget::Settings:
       if (callbacks_.on_open_settings) {
-        callbacks_.on_open_settings();
+        callbacks_.on_open_settings(this);
       }
       return 0;
     case HoverTarget::Close:
@@ -1531,7 +1549,7 @@ LRESULT PopupWindow::handle_message(UINT msg, WPARAM wp, LPARAM lp) {
     }
     if (wp == VK_OEM_COMMA && win32::is_key_down(VK_CONTROL) && !win32::is_key_down(VK_MENU) &&
         callbacks_.on_open_settings) {
-      callbacks_.on_open_settings();
+      callbacks_.on_open_settings(this);
       return 0;
     }
     break;
@@ -1585,6 +1603,8 @@ LRESULT PopupWindow::handle_message(UINT msg, WPARAM wp, LPARAM lp) {
   case kMsgTurnDone: {
     std::unique_ptr<TurnDonePayload> done(reinterpret_cast<TurnDonePayload*>(lp));
     generating_ = false;
+    if (backend_restart_pending_ && !closed_)
+      restart_backend();
     if (done) {
       if (done->success) {
         (void)conversation_.ground_pending(done->identity, std::move(done->history_without_final),

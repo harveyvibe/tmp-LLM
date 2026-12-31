@@ -797,9 +797,23 @@ void ensure_settings_class() {
 
 } // namespace
 
+bool focus_existing_settings() {
+  HWND dialog = FindWindowW(kSettingsClass, nullptr);
+  while (dialog) {
+    if (GetWindowThreadProcessId(dialog, nullptr) == GetCurrentThreadId()) {
+      SetForegroundWindow(dialog);
+      return true;
+    }
+    dialog = FindWindowExW(nullptr, dialog, kSettingsClass, nullptr);
+  }
+  return false;
+}
+
 void show_settings_dialog_modal(
     HWND owner, win32::SettingsStore& store, const ResolvedTheme& theme,
     const std::function<void(const core::SettingsSnapshot&)>& on_saved) {
+  if (focus_existing_settings())
+    return;
   ensure_settings_class();
 
   auto snap_res = store.snapshot();
@@ -833,11 +847,12 @@ void show_settings_dialog_modal(
 
   MSG msg{};
   while (!st.finished && GetMessageW(&msg, nullptr, 0, 0) > 0) {
-    if (msg.message == WM_KEYDOWN && msg.wParam == VK_ESCAPE) {
+    const bool in_dialog = msg.hwnd == hwnd || IsChild(hwnd, msg.hwnd);
+    if (in_dialog && msg.message == WM_KEYDOWN && msg.wParam == VK_ESCAPE) {
       DestroyWindow(hwnd);
       continue;
     }
-    if (!IsDialogMessageW(hwnd, &msg)) {
+    if (!in_dialog || !IsDialogMessageW(hwnd, &msg)) {
       TranslateMessage(&msg);
       DispatchMessageW(&msg);
     }

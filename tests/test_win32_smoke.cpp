@@ -3,6 +3,7 @@
 #include "ui/reply_images.hpp"
 #include "ui/rich_markdown.hpp"
 
+#include "win32/antigravity_provider.hpp"
 #include "win32/hotkeys.hpp"
 #include "win32/ollama_provider.hpp"
 #include "win32/openai_provider.hpp"
@@ -24,6 +25,15 @@
 #include <string>
 #include <thread>
 #include <vector>
+
+TEST_CASE("Concurrent Antigravity chats have separate agent files and logs") {
+  const auto first = templlm::win32::discover_antigravity("test-account", true);
+  const auto second = templlm::win32::discover_antigravity("test-account", true);
+  const auto offline = templlm::win32::discover_antigravity("test-account", false);
+  CHECK(first.workspace != second.workspace);
+  CHECK(first.workspace != offline.workspace);
+  CHECK(first.private_workspace);
+}
 
 namespace {
 

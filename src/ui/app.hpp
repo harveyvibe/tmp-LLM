@@ -7,6 +7,7 @@
 #include "win32/settings_store.hpp"
 #include "win32/single_instance.hpp"
 
+#include <list>
 #include <memory>
 
 namespace templlm::ui {
@@ -27,20 +28,27 @@ private:
 
   void handle_hotkey(int hotkey_id);
   void open_popup_capture(std::optional<core::QuickAction> auto_action);
-  void capture_screen_flow();
-  void capture_region_flow();
-  void attach_window_flow();
-  void open_settings();
+  PopupWindow* create_popup();
+  PopupWindow* current_popup();
+  PopupWindow* new_popup();
+  void offset_if_overlapping(PopupWindow* popup);
+  void open_blank_window();
+  void capture_screen_flow(PopupWindow* popup);
+  void capture_region_flow(PopupWindow* popup);
+  void attach_window_flow(PopupWindow* popup);
+  void open_settings(PopupWindow* popup);
+  void apply_settings(const core::SettingsSnapshot& updated);
   void reload_hotkeys();
 
   HWND host_hwnd_ = nullptr;
   HICON app_icon_ = nullptr;
+  bool ignore_tray_release_ = false;
   UINT focus_msg_ = 0;
   UINT taskbar_created_msg_ = 0;
 
   win32::SingleInstanceGuard instance_guard_;
   std::unique_ptr<win32::SettingsStore> store_;
-  std::unique_ptr<PopupWindow> popup_;
+  std::list<std::unique_ptr<PopupWindow>> popups_;
   TrayIcon tray_;
   win32::HotkeyManager hotkeys_;
   core::SettingsSnapshot settings_;

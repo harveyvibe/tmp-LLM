@@ -22,6 +22,7 @@ struct AntigravityOptions {
   std::vector<AntigravityAccount> accounts;
   std::filesystem::path workspace;
   bool web_search = false;
+  bool private_workspace = false;
 };
 
 // Finds agy.exe and the accounts signed in on this machine. TEMPLLM_AGY overrides the executable;
@@ -83,6 +84,7 @@ private:
   bool lock(std::unique_lock<std::timed_mutex>& guard, const core::CancellationToken& cancellation);
 
   AntigravityOptions options_;
+  bool owns_workspace_ = false;
   std::timed_mutex mutex_;
   std::size_t account_ = 0;
   std::uint64_t next_id_ = 1;
