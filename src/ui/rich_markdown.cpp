@@ -1006,7 +1006,7 @@ void RichMarkdownView::layout_turn(HDC hdc, const Turn& turn, int& y) {
 
   auto flow_items = [&](const std::vector<FlowItem>& items, int left_x, int max_w, int extra_lead,
                         const std::wstring& prefix_marker, COLORREF marker_color, HFONT marker_font,
-                        int marker_x) {
+                        int marker_x, bool literal = false) {
     VisualLine cur;
     int cur_x = left_x;
     bool first_line = true;
@@ -1082,14 +1082,14 @@ void RichMarkdownView::layout_turn(HDC hdc, const Turn& turn, int& y) {
         continue;
       }
       // Skip leading whitespace on a fresh wrapped line
-      if (cur.segments.empty() && it.kind == Segment::Kind::Text && it.text == L" ") {
+      if (!literal && cur.segments.empty() && it.kind == Segment::Kind::Text && it.text == L" ") {
         continue;
       }
 
       // Wrap if overflowing
       if (!cur.segments.empty() && (cur_x - left_x) + it.w > max_w) {
         commit_line();
-        if (it.kind == Segment::Kind::Text && it.text == L" ") {
+        if (!literal && it.kind == Segment::Kind::Text && it.text == L" ") {
           continue;
         }
       }
@@ -1156,7 +1156,7 @@ void RichMarkdownView::layout_turn(HDC hdc, const Turn& turn, int& y) {
       cur_x += it.w;
     }
 
-    if (!cur.segments.empty()) {
+    if (!cur.segments.empty() || (literal && items.empty())) {
       commit_line();
     }
     append_plain_sep();
@@ -1327,7 +1327,7 @@ void RichMarkdownView::layout_turn(HDC hdc, const Turn& turn, int& y) {
       if (items.empty())
         plain_text_.push_back(L'\n');
       flow_items(items, content_left, content_w, static_cast<int>(std::llround(6 * s)), L"", 0,
-                 nullptr, 0);
+                 nullptr, 0, true);
       if (end == remaining.npos)
         break;
       remaining.remove_prefix(end + 1);

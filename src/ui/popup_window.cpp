@@ -790,7 +790,7 @@ void PopupWindow::open_with_selection(const std::optional<win32::CapturedSelecti
     return;
   const bool busy_action = auto_action && (generating_ || conversation_.is_busy());
   if (selection && !busy_action)
-    selection_.capture(*selection);
+    selection_.capture(*selection, auto_action.has_value());
   drag_override_ = false;
 
   if (selection.has_value()) {
@@ -939,7 +939,10 @@ void PopupWindow::submit_prompt(const core::PromptIntent& intent) {
     if (selection_.pending() && !conversation_.is_busy()) {
       selection_.reset();
       update_context_banner();
-      set_status("Selection removed. " + begin_res.error());
+      if (is_quick_action)
+        set_status("Selection removed. Press Esc or X, then retry the shortcut in a new chat.");
+      else
+        set_status("Selection removed. " + begin_res.error());
     } else {
       set_status(begin_res.error());
     }

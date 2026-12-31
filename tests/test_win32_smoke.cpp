@@ -493,6 +493,11 @@ TEST_CASE("Popup selection follows the submitted turn across retries and close")
   selection.finish(true);
   selection.capture(text);
   CHECK_FALSE(selection.pending());
+  selection.capture(text, true); // Explicit quick actions must target the original text again.
+  CHECK(selection.pending());
+  selection.begin();
+  selection.finish(true);
+  CHECK_FALSE(selection.pending());
 
   text.text = "second";
   selection.capture(text);
@@ -524,6 +529,13 @@ TEST_CASE("Chat keeps previous turns while preparing and streaming a follow-up")
     templlm::ui::RichMarkdownView view;
     REQUIRE(view.create(parent, 1, 0, 0, 640, 100));
     view.set_assistant_label("Assistant");
+    view.begin_turn("one\ntwo", theme);
+    const int two_lines = view.content_height();
+    view.clear();
+    view.begin_turn("one\n\n  two", theme);
+    CHECK(view.content_height() > two_lines);
+    CHECK(view.plain_text().starts_with(L"You\none\n\n  two\n"));
+    view.clear();
     view.begin_turn("**first**\nquestion", theme);
     CHECK(view.plain_text().starts_with(L"You\n**first**\nquestion\n"));
     view.set_markdown("First answer", {}, theme);

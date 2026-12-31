@@ -9,8 +9,8 @@ namespace templlm::ui {
 // A capture can change while an earlier request is still streaming.
 class PopupSelection {
 public:
-  void capture(const win32::CapturedSelection& selection) {
-    if (!current_ || current_->text != selection.text)
+  void capture(const win32::CapturedSelection& selection, bool quick_action = false) {
+    if (quick_action || !current_ || current_->text != selection.text)
       state_ = State::Pending;
     current_ = selection;
   }
