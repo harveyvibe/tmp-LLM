@@ -159,3 +159,22 @@ TEST_CASE("Conversation enforces 24KB context budget and preserves original refe
                   std::nullopt)
             .is_err());
 }
+
+TEST_CASE("Concurrent chats with the same local turn IDs keep separate follow-up context") {
+  Conversation a, b;
+  a.reset(1);
+  b.reset(1);
+  const TurnIdentity start{1, 1};
+  REQUIRE(a.begin(start, initial_prompt("private A"), std::nullopt, "image A").is_ok());
+  REQUIRE(b.begin(start, initial_prompt("private B"), std::nullopt).is_ok());
+  REQUIRE(b.finish(start, "reply B"));
+  CHECK(a.is_busy());
+  REQUIRE(a.finish(start, "reply A"));
+  auto follow = b.begin({1, 2}, std::nullopt, "continue");
+  REQUIRE(follow.is_ok());
+  REQUIRE(follow.value().size() == 4u);
+  CHECK(follow.value()[1].content == "private B");
+  CHECK_FALSE(follow.value()[1].images.has_value());
+  CHECK(follow.value()[2].content == "reply B");
+  CHECK(a.messages().back().content == "reply A");
+}
