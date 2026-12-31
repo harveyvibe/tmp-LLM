@@ -87,8 +87,11 @@ LRESULT TempLlmApp::handle_host_message(UINT msg, WPARAM wp, LPARAM lp) {
   case kTrayCallbackMessage:
     if (lp == WM_RBUTTONUP || lp == WM_CONTEXTMENU) {
       tray_.show_context_menu(win32::is_autostart_enabled());
+    } else if (lp == WM_LBUTTONDBLCLK) {
+      ignore_tray_release_ = true;
     } else if (lp == WM_LBUTTONUP) {
-      open_popup_capture(std::nullopt);
+      if (!std::exchange(ignore_tray_release_, false))
+        open_popup_capture(std::nullopt);
     }
     return 0;
   case WM_COMMAND:
@@ -165,6 +168,9 @@ PopupWindow* TempLlmApp::create_popup() {
   cbs.on_capture_region = [this](PopupWindow* popup) { capture_region_flow(popup); };
   cbs.on_attach_window = [this](PopupWindow* popup) { attach_window_flow(popup); };
   cbs.on_open_settings = [this](PopupWindow* popup) { open_settings(popup); };
+  cbs.on_settings_changed = [this](const core::SettingsSnapshot& updated) {
+    apply_settings(updated);
+  };
   cbs.on_new_window = [this] { open_blank_window(); };
   cbs.on_quit = [] { PostQuitMessage(0); };
   auto window = std::make_unique<PopupWindow>(*store_, std::move(cbs));
@@ -295,11 +301,19 @@ void TempLlmApp::open_settings(PopupWindow* popup) {
   const auto theme =
       resolve_theme(settings_.config.appearance, win32::window_scale_factor(popup->hwnd()));
   show_settings_dialog_modal(owner, *store_, theme, [this](const core::SettingsSnapshot& updated) {
-    settings_ = updated;
-    for (auto& window : popups_)
-      window->apply_settings(updated);
-    reload_hotkeys();
+    apply_settings(updated);
   });
+}
+
+void TempLlmApp::apply_settings(const core::SettingsSnapshot& updated) {
+  const bool shortcuts_changed = settings_.config.shortcuts != updated.config.shortcuts;
+  settings_ = updated;
+  for (auto& window : popups_) {
+    if (!window->closed())
+      window->apply_settings(updated);
+  }
+  if (shortcuts_changed)
+    reload_hotkeys();
 }
 
 void TempLlmApp::reload_hotkeys() {

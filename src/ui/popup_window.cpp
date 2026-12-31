@@ -8,6 +8,7 @@
 #include "core/text_edit.hpp"
 #include "core/utf8.hpp"
 #include "core/webpage.hpp"
+#include "ui/settings_dialog.hpp"
 
 #include "win32/capture_input.hpp"
 #include "win32/credentials.hpp"
@@ -250,6 +251,13 @@ void PopupWindow::destroy() {
 }
 
 void PopupWindow::apply_settings(const core::SettingsSnapshot& snapshot) {
+  const auto& old = settings_.config;
+  const auto& next = snapshot.config;
+  // Only Antigravity keeps a provider between turns. Each request supplies its own model.
+  if (old.backend != next.backend || (next.backend == core::Backend::Antigravity &&
+                                      (old.antigravity_dir != next.antigravity_dir ||
+                                       old.web_search_enabled != next.web_search_enabled)))
+    backend_restart_pending_ = true;
   settings_ = snapshot;
   if (!hwnd_)
     return;
@@ -272,7 +280,8 @@ void PopupWindow::apply_settings(const core::SettingsSnapshot& snapshot) {
                SWP_NOZORDER | SWP_NOACTIVATE);
   layout_controls();
   InvalidateRect(hwnd_, nullptr, FALSE);
-  restart_backend();
+  if (backend_restart_pending_ && !generating_)
+    restart_backend();
 }
 
 void PopupWindow::stop_warmup() {
@@ -282,7 +291,7 @@ void PopupWindow::stop_warmup() {
 }
 
 void PopupWindow::restart_backend() {
-  cancel_active_turn();
+  backend_restart_pending_ = false;
   stop_warmup();
   antigravity_.reset();
   if (settings_.config.backend != core::Backend::Antigravity)
@@ -834,9 +843,9 @@ void PopupWindow::attach_image(win32::CapturedImage image, const std::string& la
                   win32::monitor_scale_factor(mon));
     ShowWindow(hwnd_, SW_SHOW);
     SetWindowPos(hwnd_, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
-    BringWindowToTop(hwnd_);
-    SetForegroundWindow(hwnd_);
   }
+  BringWindowToTop(hwnd_);
+  SetForegroundWindow(hwnd_);
 
   update_context_banner();
   update_action_buttons();
@@ -1241,6 +1250,8 @@ void PopupWindow::show_plus_menu() {
 }
 
 void PopupWindow::show_model_menu() {
+  if (focus_existing_settings())
+    return;
   std::vector<std::string> models;
   if (settings_.config.backend == core::Backend::Antigravity) {
     win32::AntigravityProvider prov{win32::AntigravityOptions{}};
@@ -1288,7 +1299,10 @@ void PopupWindow::show_model_menu() {
       cfg.model = chosen;
     }
     if (auto updated = store_.update(cfg)) {
-      apply_settings(updated.value());
+      if (callbacks_.on_settings_changed)
+        callbacks_.on_settings_changed(updated.value());
+      else
+        apply_settings(updated.value());
     }
   }
 }
@@ -1589,6 +1603,8 @@ LRESULT PopupWindow::handle_message(UINT msg, WPARAM wp, LPARAM lp) {
   case kMsgTurnDone: {
     std::unique_ptr<TurnDonePayload> done(reinterpret_cast<TurnDonePayload*>(lp));
     generating_ = false;
+    if (backend_restart_pending_ && !closed_)
+      restart_backend();
     if (done) {
       if (done->success) {
         (void)conversation_.ground_pending(done->identity, std::move(done->history_without_final),

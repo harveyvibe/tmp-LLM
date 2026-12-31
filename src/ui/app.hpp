@@ -37,10 +37,12 @@ private:
   void capture_region_flow(PopupWindow* popup);
   void attach_window_flow(PopupWindow* popup);
   void open_settings(PopupWindow* popup);
+  void apply_settings(const core::SettingsSnapshot& updated);
   void reload_hotkeys();
 
   HWND host_hwnd_ = nullptr;
   HICON app_icon_ = nullptr;
+  bool ignore_tray_release_ = false;
   UINT focus_msg_ = 0;
   UINT taskbar_created_msg_ = 0;
 

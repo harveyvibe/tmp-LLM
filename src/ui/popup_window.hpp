@@ -26,6 +26,7 @@ namespace templlm::ui {
 class PopupWindow {
 public:
   struct Callbacks {
+    std::function<void(const core::SettingsSnapshot&)> on_settings_changed;
     std::function<void()> on_new_window;
     std::function<void(PopupWindow*)> on_activate;
     std::function<void(PopupWindow*)> on_capture_screen;
@@ -134,6 +135,7 @@ private:
   std::string status_text_;
   std::vector<core::Source> last_sources_;
   bool generating_ = false;
+  bool backend_restart_pending_ = false;
   bool has_initial_turn_ = false;
   bool drag_override_ = false;
 

@@ -11,11 +11,11 @@ exe = os.path.abspath(sys.argv[1])
 env = dict(os.environ, TEMPLLM_INSTANCE=uuid.uuid4().hex)
 
 
-def windows():
+def windows(window_class="TempLlmPopupWindowClass"):
     result = set()
     hwnd = 0
     while True:
-        hwnd = user.FindWindowExW(0, hwnd, "TempLlmPopupWindowClass", None)
+        hwnd = user.FindWindowExW(0, hwnd, window_class, None)
         if not hwnd:
             return result
         pid = c.c_ulong()
@@ -74,6 +74,20 @@ try:
     fresh, = expect(1)
     assert prompt(fresh) == ""
     print("Reopening after closing all chats starts blank")
+
+    # Deliver both releases of one double-click, then wait for the host to process them.
+    for event in (0x202, 0x203, 0x202):
+        user.SendMessageW(host, 0x8000 + 50, 1, event)
+    assert len(windows()) == 2
+    print("Tray double-click added exactly one window")
+
+    for _ in range(2):
+        user.PostMessageW(host, 0x111, 2004, 0)  # WM_COMMAND, Settings
+        time.sleep(0.4)
+        user.SendMessageW(host, 0, 0, 0)
+    dialog, = windows("TempLlmSettingsDialogClass")
+    user.PostMessageW(dialog, 0x10, 0, 0)
+    print("Repeated Settings commands opened one dialog")
 finally:
     subprocess.run([exe, "--quit"], env=env, timeout=12, check=True)
     app.wait(timeout=5)

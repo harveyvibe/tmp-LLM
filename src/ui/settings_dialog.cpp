@@ -797,9 +797,23 @@ void ensure_settings_class() {
 
 } // namespace
 
+bool focus_existing_settings() {
+  HWND dialog = FindWindowW(kSettingsClass, nullptr);
+  while (dialog) {
+    if (GetWindowThreadProcessId(dialog, nullptr) == GetCurrentThreadId()) {
+      SetForegroundWindow(dialog);
+      return true;
+    }
+    dialog = FindWindowExW(nullptr, dialog, kSettingsClass, nullptr);
+  }
+  return false;
+}
+
 void show_settings_dialog_modal(
     HWND owner, win32::SettingsStore& store, const ResolvedTheme& theme,
     const std::function<void(const core::SettingsSnapshot&)>& on_saved) {
+  if (focus_existing_settings())
+    return;
   ensure_settings_class();
 
   auto snap_res = store.snapshot();
