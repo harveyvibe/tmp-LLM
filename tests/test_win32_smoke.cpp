@@ -1,5 +1,6 @@
 #include "core/base64.hpp"
 #include "core/settings.hpp"
+#include "ui/popup_selection.hpp"
 #include "ui/reply_images.hpp"
 #include "ui/rich_markdown.hpp"
 
@@ -486,6 +487,122 @@ TEST_CASE("win32 OpenAiProvider loopback SSE, JSON fallback, and Bearer auth int
   REQUIRE(json_reply.is_ok());
   CHECK(non_streamed == "Non-stream OK");
   CHECK(json_reply.value().content == "Non-stream OK");
+}
+
+TEST_CASE("Popup selection follows the submitted turn across retries and close") {
+  templlm::ui::PopupSelection selection;
+  templlm::win32::CapturedSelection text;
+  text.text = "first";
+  selection.capture(text);
+  selection.begin();
+  selection.finish(false); // Provider failure or Stop.
+  CHECK(selection.pending());
+  REQUIRE(selection.current());
+  CHECK(selection.current()->text == "first");
+  selection.begin();
+  selection.finish(true);
+  selection.capture(text);
+  CHECK_FALSE(selection.pending());
+  selection.capture(text, true); // Explicit quick actions must target the original text again.
+  CHECK(selection.pending());
+  selection.begin();
+  selection.finish(true);
+  CHECK_FALSE(selection.pending());
+
+  text.text = "second";
+  selection.capture(text);
+  selection.begin();
+  text.text = "newer";
+  selection.capture(text);
+  selection.finish(true);
+  CHECK(selection.pending());
+  REQUIRE(selection.current());
+  CHECK(selection.current()->text == "newer");
+  selection.reset(); // Rejected attachment or closed popup.
+  CHECK_FALSE(selection.pending());
+  CHECK_FALSE(selection.current());
+  selection.capture(text);
+  CHECK(selection.pending());
+  selection.begin();
+  selection.reset();
+  selection.finish(false);
+  CHECK_FALSE(selection.pending());
+  CHECK_FALSE(selection.current());
+}
+
+TEST_CASE("Chat keeps previous turns while preparing and streaming a follow-up") {
+  HWND parent = CreateWindowExW(0, L"STATIC", L"", WS_POPUP, 0, 0, 640, 480, nullptr, nullptr,
+                                GetModuleHandleW(nullptr), nullptr);
+  REQUIRE(parent != nullptr);
+  {
+    const templlm::ui::ResolvedTheme theme;
+    templlm::ui::RichMarkdownView view;
+    REQUIRE(view.create(parent, 1, 0, 0, 640, 100));
+    view.set_assistant_label("Assistant");
+    view.begin_turn("one\ntwo", theme);
+    const int two_lines = view.content_height();
+    view.clear();
+    view.begin_turn("one\n\n  two", theme);
+    CHECK(view.content_height() > two_lines);
+    CHECK(view.plain_text().starts_with(L"You\none\n\n  two\n"));
+    view.clear();
+    view.begin_turn("**first**\nquestion", theme);
+    CHECK(view.plain_text().starts_with(L"You\n**first**\nquestion\n"));
+    view.set_markdown("First answer", {}, theme);
+    const int first = view.content_height();
+    REQUIRE(first > 0);
+    view.begin_turn("Follow-up", theme);
+    CHECK(view.plain_text().find(L"First answer\nYou\nFollow-up") != std::wstring_view::npos);
+    CHECK(view.content_height() > first);
+    view.set_markdown("Second", {}, theme);
+    CHECK(view.content_height() > first);
+    const int partial = view.content_height();
+    view.set_markdown("Second answer", {}, theme);
+    CHECK(view.content_height() == partial);
+    const std::wstring transcript(view.plain_text());
+    CHECK(transcript == L"You\n**first**\nquestion\nAssistant\nFirst "
+                        L"answer\nYou\nFollow-up\nAssistant\nSecond answer\n");
+    view.move(0, 0, 520, 100);
+    CHECK(view.plain_text() == transcript);
+    view.begin_turn("Third question", theme);
+    view.set_plain_status("Stopped", theme.error_text, theme);
+    CHECK(view.plain_text().starts_with(transcript));
+    CHECK(view.plain_text().ends_with(L"Third question\nStopped\n"));
+    view.clear();
+    CHECK(view.plain_text().empty());
+    CHECK(view.content_height() == 0);
+    view.begin_turn("New session", theme);
+    CHECK(view.plain_text().find(L"First answer") == std::wstring_view::npos);
+  }
+  DestroyWindow(parent);
+}
+
+TEST_CASE("Two chat views keep interleaved replies and close independently") {
+  HWND parent = CreateWindowExW(0, L"STATIC", L"", WS_POPUP, 0, 0, 640, 480, nullptr, nullptr,
+                                GetModuleHandleW(nullptr), nullptr);
+  REQUIRE(parent != nullptr);
+  {
+    const templlm::ui::ResolvedTheme theme;
+    templlm::ui::RichMarkdownView a;
+    REQUIRE(a.create(parent, 1, 0, 0, 320, 240));
+    a.begin_turn("Question A", theme);
+    a.set_markdown("First A", {}, theme);
+    {
+      templlm::ui::RichMarkdownView b;
+      REQUIRE(b.create(parent, 2, 320, 0, 320, 240));
+      CHECK(b.plain_text().empty());
+      b.begin_turn("Question B", theme);
+      a.begin_turn("Follow-up A", theme);
+      b.set_markdown("Reply B", {}, theme);
+      a.set_markdown("Second A", {}, theme);
+      CHECK(b.plain_text().find(L"Reply B") != std::wstring_view::npos);
+      CHECK(b.plain_text().find(L"First A") == std::wstring_view::npos);
+    }
+    CHECK(a.plain_text().find(L"First A") != std::wstring_view::npos);
+    CHECK(a.plain_text().find(L"Second A") != std::wstring_view::npos);
+    CHECK(a.plain_text().find(L"Reply B") == std::wstring_view::npos);
+  }
+  DestroyWindow(parent);
 }
 
 TEST_CASE("Inline math keeps the line height of the surrounding text") {

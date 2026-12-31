@@ -33,6 +33,7 @@ A lightweight **native C++20 Windows** AI assistant with zero Node.js, WebView2,
 Press `Ctrl+N`, choose **+ > New window**, or launch TempLLM again for a blank chat.
 `Ctrl+Shift+Space` opens a new chat with the selection from the active external app.
 Each window keeps its own drafts, attachments, conversation and model session.
+Scroll up to read earlier messages and replies in that window, even while a new reply streams.
 Settings and global shortcuts are shared. `Esc` closes the current chat and discards its
 context. `Ctrl+Q` quits all windows.
 
