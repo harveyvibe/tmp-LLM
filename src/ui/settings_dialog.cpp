@@ -847,11 +847,12 @@ void show_settings_dialog_modal(
 
   MSG msg{};
   while (!st.finished && GetMessageW(&msg, nullptr, 0, 0) > 0) {
-    if (msg.message == WM_KEYDOWN && msg.wParam == VK_ESCAPE) {
+    const bool in_dialog = msg.hwnd == hwnd || IsChild(hwnd, msg.hwnd);
+    if (in_dialog && msg.message == WM_KEYDOWN && msg.wParam == VK_ESCAPE) {
       DestroyWindow(hwnd);
       continue;
     }
-    if (!IsDialogMessageW(hwnd, &msg)) {
+    if (!in_dialog || !IsDialogMessageW(hwnd, &msg)) {
       TranslateMessage(&msg);
       DispatchMessageW(&msg);
     }

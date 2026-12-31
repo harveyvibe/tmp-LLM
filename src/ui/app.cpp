@@ -302,18 +302,17 @@ void TempLlmApp::open_settings(PopupWindow* popup) {
       resolve_theme(settings_.config.appearance, win32::window_scale_factor(popup->hwnd()));
   show_settings_dialog_modal(owner, *store_, theme, [this](const core::SettingsSnapshot& updated) {
     apply_settings(updated);
+    // A previous registration may have failed while another app held the shortcut.
+    reload_hotkeys();
   });
 }
 
 void TempLlmApp::apply_settings(const core::SettingsSnapshot& updated) {
-  const bool shortcuts_changed = settings_.config.shortcuts != updated.config.shortcuts;
   settings_ = updated;
   for (auto& window : popups_) {
     if (!window->closed())
       window->apply_settings(updated);
   }
-  if (shortcuts_changed)
-    reload_hotkeys();
 }
 
 void TempLlmApp::reload_hotkeys() {

@@ -1,6 +1,7 @@
 #include "win32/antigravity_provider.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <fstream>
 
 namespace templlm::win32 {
@@ -49,7 +50,12 @@ std::size_t non_system_message_count(const std::vector<core::ChatMessage>& messa
 AntigravityOptions discover_antigravity(const std::string& account_dir, bool web_search) {
   AntigravityOptions out;
   out.web_search = web_search;
-  out.workspace = app_config_dir() / L"agy-workspace";
+  // Each provider runs its own CLI. Its agent definition and log must be private to that chat.
+  static std::atomic<unsigned long long> serial{0};
+  out.workspace = app_config_dir() / L"agy-workspace" /
+                  (std::to_wstring(GetCurrentProcessId()) + L"-" +
+                   std::to_wstring(GetTickCount64()) + L"-" + std::to_wstring(++serial));
+  out.private_workspace = true;
 
   std::error_code ec;
   out.executable = env_path("TEMPLLM_AGY");
@@ -89,6 +95,16 @@ AntigravityProvider::AntigravityProvider(AntigravityOptions options)
 
 AntigravityProvider::~AntigravityProvider() {
   stop_process();
+  if (owns_workspace_) {
+    // Leave generated images and any other files in place. Only remove empty directories.
+    std::error_code ec;
+    const auto agents = options_.workspace / L".agents" / L"agents";
+    fs::remove(agents / (utf8_to_wide(acp::kAgentName) + L".md"), ec);
+    fs::remove(options_.workspace / L"acp.log", ec);
+    fs::remove(agents, ec);
+    fs::remove(agents.parent_path(), ec);
+    fs::remove(options_.workspace, ec);
+  }
 }
 
 std::vector<fs::path> AntigravityProvider::image_roots() {
@@ -122,6 +138,12 @@ bool AntigravityProvider::lock(std::unique_lock<std::timed_mutex>& guard,
 
 AntigravityProvider::Status AntigravityProvider::start_process() {
   std::error_code ec;
+  if (options_.private_workspace && !owns_workspace_) {
+    fs::create_directories(options_.workspace.parent_path(), ec);
+    if (!fs::create_directory(options_.workspace, ec))
+      return Status::err(failed("Could not create a private Antigravity workspace."));
+    owns_workspace_ = true;
+  }
   const fs::path agent_dir = options_.workspace / L".agents" / L"agents";
   fs::create_directories(agent_dir, ec);
   {

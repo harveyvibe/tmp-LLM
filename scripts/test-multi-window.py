@@ -86,6 +86,12 @@ try:
         time.sleep(0.4)
         user.SendMessageW(host, 0, 0, 0)
     dialog, = windows("TempLlmSettingsDialogClass")
+    other, = windows() - {user.GetWindow(dialog, 4)}  # GW_OWNER
+    user.PostMessageW(user.GetDlgItem(other, 116), 0x100, 0x1B, 0)  # Esc
+    time.sleep(0.3)
+    print("Esc in other chat: visible chats", len(windows()), "dialogs", len(windows("TempLlmSettingsDialogClass")))
+    assert dialog in windows("TempLlmSettingsDialogClass")
+    assert other not in windows()
     user.PostMessageW(dialog, 0x10, 0, 0)
     print("Repeated Settings commands opened one dialog")
 finally:
