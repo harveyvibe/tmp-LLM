@@ -4,6 +4,7 @@
 #include "core/http_client.hpp"
 #include "core/prompt.hpp"
 #include "core/settings.hpp"
+#include "ui/popup_selection.hpp"
 #include "ui/rich_markdown.hpp"
 #include "ui/theme.hpp"
 
@@ -121,11 +122,10 @@ private:
   core::Conversation conversation_;
   std::uint64_t next_conversation_id_ = 1;
   std::uint64_t next_turn_id_ = 1;
-  std::optional<win32::CapturedSelection> selection_;
+  PopupSelection selection_;
   std::optional<win32::CapturedImage> pending_image_;
   std::string pending_image_label_;
   std::string current_stream_text_;
-  bool pending_selection_ = false;
   std::string context_text_;
   std::string status_text_;
   std::vector<core::Source> last_sources_;

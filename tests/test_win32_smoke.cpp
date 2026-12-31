@@ -1,5 +1,6 @@
 #include "core/base64.hpp"
 #include "core/settings.hpp"
+#include "ui/popup_selection.hpp"
 #include "ui/reply_images.hpp"
 #include "ui/rich_markdown.hpp"
 
@@ -476,6 +477,42 @@ TEST_CASE("win32 OpenAiProvider loopback SSE, JSON fallback, and Bearer auth int
   REQUIRE(json_reply.is_ok());
   CHECK(non_streamed == "Non-stream OK");
   CHECK(json_reply.value().content == "Non-stream OK");
+}
+
+TEST_CASE("Popup selection follows the submitted turn across retries and close") {
+  templlm::ui::PopupSelection selection;
+  templlm::win32::CapturedSelection text;
+  text.text = "first";
+  selection.capture(text);
+  selection.begin();
+  selection.finish(false); // Provider failure or Stop.
+  CHECK(selection.pending());
+  REQUIRE(selection.current());
+  CHECK(selection.current()->text == "first");
+  selection.begin();
+  selection.finish(true);
+  selection.capture(text);
+  CHECK_FALSE(selection.pending());
+
+  text.text = "second";
+  selection.capture(text);
+  selection.begin();
+  text.text = "newer";
+  selection.capture(text);
+  selection.finish(true);
+  CHECK(selection.pending());
+  REQUIRE(selection.current());
+  CHECK(selection.current()->text == "newer");
+  selection.reset(); // Rejected attachment or closed popup.
+  CHECK_FALSE(selection.pending());
+  CHECK_FALSE(selection.current());
+  selection.capture(text);
+  CHECK(selection.pending());
+  selection.begin();
+  selection.reset();
+  selection.finish(false);
+  CHECK_FALSE(selection.pending());
+  CHECK_FALSE(selection.current());
 }
 
 TEST_CASE("Chat keeps previous turns while preparing and streaming a follow-up") {

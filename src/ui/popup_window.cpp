@@ -703,12 +703,12 @@ void PopupWindow::update_assistant_label() {
 
 void PopupWindow::update_context_banner() {
   std::vector<std::string> parts;
-  if (selection_.has_value()) {
-    const std::size_t chars = core::utf8::codepoint_count(selection_->text);
+  if (selection_.current()) {
+    const std::size_t chars = core::utf8::codepoint_count(selection_.current()->text);
     std::string s = "Text: " + std::to_string(chars) + " chars";
-    if (selection_->editability == win32::Editability::Editable)
+    if (selection_.current()->editability == win32::Editability::Editable)
       s.append(" \xE2\x80\xA2 Editable");
-    if (selection_->truncated)
+    if (selection_.current()->truncated)
       s.append(" \xE2\x80\xA2 Truncated");
     parts.push_back(std::move(s));
   }
@@ -771,7 +771,6 @@ void PopupWindow::start_new_conversation() {
   conversation_.reset(next_conversation_id_++);
   win32::clear_replacement_target();
   selection_.reset();
-  pending_selection_ = false;
   current_stream_text_.clear();
   last_sources_.clear();
   pending_image_.reset();
@@ -789,10 +788,9 @@ void PopupWindow::open_with_selection(const std::optional<win32::CapturedSelecti
                                       std::optional<core::QuickAction> auto_action) {
   if (!hwnd_)
     return;
-  if (selection) {
-    selection_ = selection;
-    pending_selection_ = true;
-  }
+  const bool busy_action = auto_action && (generating_ || conversation_.is_busy());
+  if (selection && !busy_action)
+    selection_.capture(*selection);
   drag_override_ = false;
 
   if (selection.has_value()) {
@@ -819,7 +817,9 @@ void PopupWindow::open_with_selection(const std::optional<win32::CapturedSelecti
   SetForegroundWindow(hwnd_);
   SetFocus(prompt_edit_);
 
-  if (auto_action && selection && !generating_) {
+  if (busy_action) {
+    set_status("Wait for the current reply, then retry the shortcut.");
+  } else if (auto_action && selection) {
     submit_prompt(core::IntentQuickAction{*auto_action});
   }
 }
@@ -911,14 +911,15 @@ void PopupWindow::submit_prompt(const core::PromptIntent& intent) {
              : (qa->action == core::QuickAction::Summarize) ? "Summarize concisely."
                                                             : "Refine for clarity and polish.";
   }
-  if (is_initial || pending_selection_) {
+  if (is_initial || selection_.pending()) {
     core::PromptRequest req;
-    if (selection_.has_value())
-      req.selected_text = selection_->text;
+    if (selection_.current())
+      req.selected_text = selection_.current()->text;
     req.has_image = pending_image_.has_value();
     req.intent = intent;
-    if (selection_.has_value()) {
-      req.context = core::PromptContext{selection_->application_name, selection_->window_title};
+    if (selection_.current()) {
+      req.context = core::PromptContext{selection_.current()->application_name,
+                                        selection_.current()->window_title};
     }
     auto built = core::build_prompt(req);
     if (!built) {
@@ -935,13 +936,19 @@ void PopupWindow::submit_prompt(const core::PromptIntent& intent) {
   }
 
   if (!begin_res) {
-    set_status(begin_res.error());
+    if (selection_.pending() && !conversation_.is_busy()) {
+      selection_.reset();
+      update_context_banner();
+      set_status("Selection removed. " + begin_res.error());
+    } else {
+      set_status(begin_res.error());
+    }
     return;
   }
 
   current_stream_text_.clear();
   generating_ = true;
-  pending_selection_ = false;
+  selection_.begin();
   response_view_.begin_turn(std::move(prompt), theme_);
   set_status("Working...");
   if (!is_quick_action) {
@@ -1601,11 +1608,13 @@ LRESULT PopupWindow::handle_message(UINT msg, WPARAM wp, LPARAM lp) {
     if (!done || done->identity.conversation_id != conversation_.id())
       return 0;
     generating_ = false;
+    const bool committed = done->success && !core::utf8::trim_ascii(done->final_text).empty();
+    selection_.finish(committed);
     if (done->success) {
       (void)conversation_.ground_pending(done->identity, std::move(done->history_without_final),
                                          done->sources);
       conversation_.finish(done->identity, done->final_text);
-      has_initial_turn_ = true;
+      has_initial_turn_ = !conversation_.messages().empty();
       last_sources_ = std::move(done->sources);
       status_text_.clear();
       if (!done->images.empty()) {
